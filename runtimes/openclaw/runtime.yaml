@@ -1,0 +1,18 @@
+apiVersion: agentteam/v1alpha1
+kind: Runtime
+name: OpenClaw
+tested: OpenClaw 2026.12.18
+features:
+  send: {level: exact}
+  request: {level: exact}
+  delegate: {level: exact}
+  contact_rules: {level: exact, note: "A small plugin checks every call."}
+  tools: {level: exact, note: "MCP servers only."}
+  tool_deny: {level: exact}
+  tool_ask: {level: exact, note: "OpenClaw refuses a call after 10 minutes without a decision, and at once if no approver is connected."}
+  models: {level: exact}
+  offline_delivery: {level: approximate, note: "OpenClaw cannot stop a single agent. Open work continues after a restart."}
+  owner_messages: {level: approximate, note: "A question is a normal answer in the chat. OpenClaw does not keep it open."}
+  work_status: {level: exact}
+  results: {level: approximate, note: "Wrong data goes back to the agent a few times. After that the requester sees it as failed work."}
+  loop_limit: {level: approximate, note: "OpenClaw limits depth and repeated calls. It does not ask the owner."}

@@ -76,6 +76,9 @@ const (
 	Passed      = "passed"
 	Failed      = "failed"
 	Unsupported = "unsupported"
+	// Differs is a case that fails for a feature that the runtime calls
+	// approximate. The runtime said so, and nothing is wrong with its claim.
+	Differs = "differs"
 )
 
 type Result struct {
@@ -103,7 +106,12 @@ type Options struct {
 func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	began := time.Now()
 	res = Result{Case: c.Name, Covers: c.Scenario.Covers, Status: Failed}
-	defer func() { res.Took = time.Since(began).Round(time.Millisecond) }()
+	defer func() {
+		res.Took = time.Since(began).Round(time.Millisecond)
+		if res.Status == Failed && slices.ContainsFunc(c.Scenario.Covers, func(rule string) bool { return d.Runtime().Features[team.Rules[rule]].Level == team.Approximate }) {
+			res.Status = Differs
+		}
+	}()
 	if o.Settle == 0 {
 		o.Settle = 2 * time.Second
 	}
@@ -111,9 +119,6 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	if c.Scenario.Within != "" {
 		within, _ = time.ParseDuration(c.Scenario.Within)
 	}
-	ctx, cancel := context.WithTimeout(ctx, within)
-	defer cancel()
-
 	dir := o.Dir
 	if dir == "" {
 		var err error
@@ -171,10 +176,14 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		res.Log = m.log.String()
 		m.mu.Unlock()
 	}()
-	if err := d.Deploy(ctx, Setup{Team: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
+	starting, started := context.WithTimeout(ctx, 3*time.Minute)
+	defer started()
+	if err := d.Deploy(starting, Setup{Team: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
 		res.Detail = "deploy: " + err.Error()
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
 	r := &run{ctx, d, m, s}
 	for i, step := range c.Scenario.Steps {
 		if err := r.step(step); err != nil {

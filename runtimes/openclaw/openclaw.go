@@ -1,0 +1,185 @@
+// Package openclaw runs a team on OpenClaw.
+package openclaw
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	team "github.com/apteva/agent-system-spec"
+)
+
+//go:embed runtime.yaml guard client.mjs
+var files embed.FS
+
+// Runtime says what this adapter supports.
+func Runtime() team.Runtime {
+	b, _ := files.ReadFile("runtime.yaml")
+	r, err := team.ParseRuntime(b)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+type obj = map[string]any
+
+// Build returns the files for an OpenClaw state folder. Secrets stay in the
+// environment variables that the local file names.
+func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
+	if err := team.Blocked(Runtime().Compare(t, l)); err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	servers, providers, entries, rules := obj{}, obj{}, obj{}, obj{}
+	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
+		b, c := l.Capabilities[k], t.Capabilities[k]
+		if b.MCP == nil {
+			return nil, fmt.Errorf("capabilities.%s: OpenClaw needs an MCP server", k)
+		}
+		s := obj{}
+		if b.MCP.URL != "" {
+			s["url"], s["transport"] = b.MCP.URL, "streamable-http"
+			if b.MCP.TokenEnv != "" {
+				s["headers"] = obj{"Authorization": "Bearer ${" + b.MCP.TokenEnv + "}"}
+			}
+		} else {
+			env := obj{}
+			for _, name := range b.MCP.Env {
+				env[name] = "${" + name + "}"
+			}
+			s["command"], s["args"], s["env"] = b.MCP.Command, b.MCP.Args, env
+		}
+		if len(c.Tools) > 0 {
+			var include []string
+			for name := range c.Tools {
+				include = append(include, l.ToolName(k, name))
+			}
+			slices.Sort(include)
+			s["toolFilter"] = obj{"include": include}
+		}
+		servers[k] = s
+	}
+	names := slices.Sorted(maps.Keys(t.Agents))
+	for i, k := range names {
+		a := t.Agent(k)
+		name := a.Model
+		if name == "" {
+			name = team.DefaultModel
+		}
+		m, ok := l.Models[name]
+		if !ok {
+			return nil, fmt.Errorf("models.%s: missing in the local file", name)
+		}
+		if m.URL != "" {
+			p, _ := providers[m.Provider].(obj)
+			if p == nil {
+				p = obj{"baseUrl": m.URL, "api": "openai-completions", "models": []any{}, "request": obj{"allowPrivateNetwork": true}}
+				if m.KeyEnv != "" {
+					p["apiKey"] = "${" + m.KeyEnv + "}"
+				}
+				providers[m.Provider] = p
+			}
+			list := p["models"].([]any)
+			if !slices.ContainsFunc(list, func(x any) bool { return x.(obj)["id"] == m.Model }) {
+				p["models"] = append(list, obj{"id": m.Model, "name": m.Model, "input": []string{"text"}, "contextWindow": 200000, "maxTokens": 8000})
+			}
+		}
+		var c team.Communication
+		if a.Communication != nil {
+			c = *a.Communication
+		}
+		workers := append(slices.Clone(c.Request), c.Delegate...)
+		slices.Sort(workers)
+		workers = list(slices.Compact(workers))
+		allow, open, tools := []string{"sessions_send", "sessions_spawn", "sessions_yield"}, []string{}, obj{}
+		for _, cap := range a.Capabilities {
+			if len(t.Capabilities[cap].Tools) == 0 {
+				open = append(open, cap)
+				allow = append(allow, cap+"__*")
+			}
+			for name := range t.Capabilities[cap].Tools {
+				full := cap + "__" + l.ToolName(cap, name)
+				tools[full] = t.Effect(k, cap, name)
+				if tools[full] != "deny" {
+					allow = append(allow, full)
+				}
+			}
+		}
+		slices.Sort(allow)
+		rules[k] = obj{"send": list(c.Send), "request": list(c.Request), "delegate": list(c.Delegate), "tools": tools, "open": open}
+		if a.Result != nil {
+			rules[k].(obj)["result"] = a.Result
+		}
+		entry := obj{
+			"name": a.Name, "workspace": filepath.Join(dir, "workspace", k), "model": m.Provider + "/" + m.Model,
+			"tools":     obj{"allow": allow, "agentToAgent": obj{"send": list(c.Send)}},
+			"subagents": obj{"allowAgents": workers, "requireAgentId": true, "delegateToolsTo": workers, "delegateToolsWithoutOwnAllowlist": true},
+			"skills":    []string{},
+		}
+		if a.Description != "" {
+			entry["description"] = a.Description
+		}
+		if k == t.Entry || t.Entry == "" && i == 0 {
+			entry["default"] = true
+		}
+		entries[k] = entry
+		out[path.Join("workspace", k, "AGENTS.md")] = []byte(instructions(t, k) + "\n")
+	}
+	guard, err := files.ReadDir("guard")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range guard {
+		if out["guard/"+f.Name()], err = files.ReadFile("guard/" + f.Name()); err != nil {
+			return nil, err
+		}
+	}
+	config := obj{
+		"gateway": obj{"mode": "local", "bind": "loopback", "auth": obj{"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}"}, "http": obj{"endpoints": obj{"chatCompletions": obj{"enabled": true}}}},
+		"agents":  obj{"defaults": obj{"skipBootstrap": true, "heartbeat": obj{"every": "0m"}}, "entries": entries},
+		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
+		"mcp":     obj{"servers": servers},
+		"plugins": obj{"allow": []string{"team-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"team-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
+	}
+	if len(providers) > 0 {
+		config["models"] = obj{"providers": providers}
+	}
+	b, err := json.MarshalIndent(config, "", "  ")
+	out["openclaw.json"] = append(b, '\n')
+	return out, err
+}
+
+// list keeps an empty list visible in JSON.
+func list(s []string) []string { return append([]string{}, s...) }
+
+// instructions tells an agent whom it can contact with which tool.
+func instructions(t team.Team, k string) string {
+	a := t.Agent(k)
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(a.Instructions))
+	c := a.Communication
+	if c != nil && len(c.Send)+len(c.Request)+len(c.Delegate) > 0 {
+		b.WriteString("\n\n## Your team\n")
+		people := func(names []string, how string) {
+			for _, n := range names {
+				x := t.Agent(n)
+				fmt.Fprintf(&b, "\n- %s (`%s`): %s%s", x.Name, n, how, map[bool]string{true: "", false: " " + x.Description}[x.Description == ""])
+			}
+		}
+		people(c.Send, "tell something with `sessions_send` and `timeoutSeconds: 0`.")
+		people(c.Request, "ask something with `sessions_spawn`, without a `label`. The answer arrives as a message.")
+		people(c.Delegate, "hand over work with `sessions_spawn` and a short `label`. The result arrives as a message.")
+	}
+	b.WriteString("\n\n## Finished work\n\nStart your last answer with `FAILED:` if you could not do the work.")
+	if a.Result != nil {
+		s, _ := json.Marshal(a.Result)
+		fmt.Fprintf(&b, " Otherwise end it with one JSON code block that fits this schema:\n\n```json\n%s\n```", s)
+	}
+	return b.String()
+}

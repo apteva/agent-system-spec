@@ -201,3 +201,12 @@ func Blocked(findings []Finding) error {
 	}
 	return fmt.Errorf("this team cannot be deployed here:\n%s", strings.Join(lines, "\n"))
 }
+
+// Rules names the feature that each rule of SPEC.md belongs to.
+var Rules = map[string]string{
+	"MSG-1": "contact_rules", "MSG-2": "request", "MSG-3": "offline_delivery", "MSG-4": "offline_delivery", "MSG-5": "send", "MSG-6": "send", "MSG-7": "loop_limit",
+	"WORK-1": "work_status", "WORK-2": "work_status", "WORK-3": "results", "WORK-4": "delegate",
+	"TOOL-1": "tools", "TOOL-2": "tool_deny", "TOOL-3": "tool_ask", "TOOL-4": "tool_ask", "TOOL-5": "tools",
+	"OWN-1": "owner_messages", "OWN-2": "owner_messages", "TRIG-1": "schedules", "TRIG-2": "schedules", "TRIG-3": "schedules", "TRIG-4": "events",
+	"BUD-1": "budget_tokens", "BUD-2": "budget_cost", "CHG-1": "",
+}
