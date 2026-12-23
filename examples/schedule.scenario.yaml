@@ -1,0 +1,9 @@
+input: {agent: lead, message: Get ready}
+clock: "2026-03-01T10:00:00Z"
+timeline:
+  - {kind: schedule, topic: weekly_report, agent: lead}
+script:
+  - {agent: lead, action: reply, parent: input, message: Ready}
+  - {agent: lead, action: reply, message: Nothing changed, after_input: 2}
+expect:
+  - work: {owner: lead, status: done, title: Weekly report}

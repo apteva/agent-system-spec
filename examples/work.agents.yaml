@@ -1,0 +1,32 @@
+apiVersion: agentsystem/v1alpha1
+kind: System
+name: Customer desk
+capabilities:
+  crm: {}
+agents:
+  lead:
+    name: Lead
+    instructions: Plan the day and hand the work over.
+    communication: {delegate: [desk]}
+  desk:
+    name: Desk
+    instructions: Keep the customer list in order.
+    capabilities: [crm]
+    budget: {tokens: 200000, period: day}
+    permissions:
+      crm:
+        default: allow
+        rules:
+          - {effect: ask, permission: tool, resource: "delete_*"}
+triggers:
+  new_customer:
+    agent: desk
+    capability: crm
+    events: [customer.created]
+  weekly_report:
+    agent: lead
+    schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}
+    title: Weekly report
+    message: Summarize what changed in the customer list last week.
+policies:
+  budget: {cost_usd: 50, period: month}

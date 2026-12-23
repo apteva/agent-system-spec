@@ -1,0 +1,53 @@
+apiVersion: agentsystem/v1alpha1
+kind: System
+name: Review team
+templates:
+  reviewer:
+    instructions: Verify the request and report the result to the manager.
+    mode: cautious
+agents:
+  manager:
+    instructions: Delegate each request to the reviewer and report the verified result.
+    mode: cautious
+    communication: {delegate: [reviewer]}
+    creation: {templates: [reviewer], max_children: 1}
+  reviewer:
+    template: reviewer
+policies:
+  communication: deny
+  max_agents: 3
+  max_creation_depth: 1
+scenarios:
+  review:
+    input: {agent: manager, message: Check the project plan.}
+    script:
+      - {agent: manager, action: delegate, id: work, to: reviewer, message: Check the plan.}
+      - {agent: reviewer, action: reply, parent: work, message: Checked.}
+      - {agent: manager, action: reply, parent: input, message: Verified.}
+    expect:
+      - agent_delegated: {from: manager, to: reviewer}
+        critical: true
+      - response_received: {from: reviewer, to: manager, contains: Checked}
+      - response_received: {from: manager, to: "@operator", contains: Verified}
+evolution:
+  mode: approval
+  allowed_changes: [instructions, create_agent, communication]
+  protected: [permissions, capabilities]
+  verification:
+    evaluations: [reviews]
+    repetitions: 2
+    mode: scripted
+    pass_rate: 100
+evaluations:
+  reviews:
+    name: Review quality
+    schedule: daily
+    scenarios: all
+    repetitions: 3
+    mode: scripted
+    thresholds:
+      minimum_score: 90
+      maximum_cost_usd: 0.50
+      maximum_duration: 60s
+evaluation_access:
+  architects: [manager]

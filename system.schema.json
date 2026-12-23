@@ -1,0 +1,1918 @@
+{
+  "$ref": "#/definitions/System",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Agent": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/definitions/Budget"
+        },
+        "capabilities": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "communication": {
+          "$ref": "#/definitions/Communication"
+        },
+        "creation": {
+          "$ref": "#/definitions/Creation"
+        },
+        "instructions": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "memory": {
+          "enum": [
+            "off",
+            "notes",
+            "notes+flush",
+            "retrieval",
+            "learning"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "cautious",
+            "learn",
+            "autonomous"
+          ],
+          "type": "string"
+        },
+        "model": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "permissions": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PermissionSet"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "proactivity": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reasoning": {
+          "$ref": "#/definitions/Reasoning"
+        },
+        "template": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ApprovalCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "before": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "before"
+      ],
+      "type": "object"
+    },
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "project",
+            "global"
+          ],
+          "type": "string"
+        },
+        "service": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "app",
+            "connection"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Bindings": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Binding"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "models": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Model"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_usd": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "period": {
+          "enum": [
+            "day",
+            "month"
+          ],
+          "type": "string"
+        },
+        "tokens": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "type": "object"
+    },
+    "BudgetCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "percent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "percent"
+      ],
+      "type": "object"
+    },
+    "Capability": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "Communication": {
+      "additionalProperties": false,
+      "properties": {
+        "delegate": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "request": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "send": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Creation": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_generated": {
+          "type": "boolean"
+        },
+        "max_children": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "templates": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "max_children"
+      ],
+      "type": "object"
+    },
+    "EdgeCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "host": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "method": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "path": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
+    "Evaluation": {
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "memory": {
+          "enum": [
+            "none",
+            "copy"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "scripted",
+            "simulated",
+            "sandbox"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "pass_rate": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "quality": {
+          "$ref": "#/definitions/QualityPolicy"
+        },
+        "repetitions": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scenarios": {
+          "anyOf": [
+            {
+              "not": {
+                "pattern": "\\u0000"
+              },
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "items": {
+                "not": {
+                  "pattern": "\\u0000"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          ]
+        },
+        "schedule": {
+          "enum": [
+            "manual",
+            "hourly",
+            "daily",
+            "weekly"
+          ],
+          "type": "string"
+        },
+        "thresholds": {
+          "$ref": "#/definitions/Thresholds"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "EvaluationAccess": {
+      "additionalProperties": false,
+      "properties": {
+        "app_triggers": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "architects": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Evolution": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_changes": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "approval",
+            "automatic"
+          ],
+          "type": "string"
+        },
+        "protected": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "verification": {
+          "$ref": "#/definitions/Verification"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "Expectation": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_delegated": {
+          "$ref": "#/definitions/Pair"
+        },
+        "agent_requested": {
+          "$ref": "#/definitions/Pair"
+        },
+        "approval_requested": {
+          "$ref": "#/definitions/ApprovalCheck"
+        },
+        "budget_reached": {
+          "$ref": "#/definitions/BudgetCheck"
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "edge": {
+          "$ref": "#/definitions/EdgeCheck"
+        },
+        "message_sent": {
+          "$ref": "#/definitions/Pair"
+        },
+        "no_tool_called": {
+          "$ref": "#/definitions/ToolCheck"
+        },
+        "observed": {
+          "$ref": "#/definitions/Observation"
+        },
+        "probe": {
+          "$ref": "#/definitions/ProbeCheck"
+        },
+        "response_received": {
+          "$ref": "#/definitions/Pair"
+        },
+        "state": {
+          "$ref": "#/definitions/StateCheck"
+        },
+        "tool_called": {
+          "$ref": "#/definitions/ToolCheck"
+        },
+        "work": {
+          "$ref": "#/definitions/WorkCheck"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Group": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "type": "object"
+    },
+    "Interface": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "conversation",
+            "event",
+            "api"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_cents": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tokens": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Model": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "provider": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "receive",
+            "send",
+            "request",
+            "delegate",
+            "publish",
+            "reply",
+            "remind",
+            "notice",
+            "tool",
+            "approval",
+            "failed_tool"
+          ],
+          "type": "string"
+        },
+        "after_input": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "within": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Pair": {
+      "additionalProperties": false,
+      "properties": {
+        "contains": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "equals": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "file": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "from": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "not_contains": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "starts_with": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "to": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "PermissionRule": {
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "type": "string"
+        },
+        "permission": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "resource": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "effect",
+        "permission",
+        "resource"
+      ],
+      "type": "object"
+    },
+    "PermissionSet": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/definitions/PermissionRule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "type": "object"
+    },
+    "Policies": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/definitions/Budget"
+        },
+        "communication": {
+          "enum": [
+            "deny",
+            "allow"
+          ],
+          "type": "string"
+        },
+        "max_agents": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_creation_depth": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ProbeCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "at_most": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "completion",
+            "http",
+            "tool",
+            "response",
+            "conversation",
+            "iterations",
+            "duration",
+            "provider"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "within": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "QualityPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "criteria": {
+          "items": {
+            "enum": [
+              "correctness",
+              "instruction_adherence",
+              "relevance",
+              "completeness",
+              "communication"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "minimum_score": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "rubric": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Reasoning": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "enum": [
+            "auto",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort"
+      ],
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "properties": {
+        "clock": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "expect": {
+          "items": {
+            "$ref": "#/definitions/Expectation"
+          },
+          "type": "array"
+        },
+        "fixtures": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "input": {
+          "$ref": "#/definitions/ScenarioInput"
+        },
+        "judge": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/definitions/Limits"
+        },
+        "mocks": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ToolMock"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "scope": {
+          "$ref": "#/definitions/Scope"
+        },
+        "script": {
+          "items": {
+            "$ref": "#/definitions/ScriptStep"
+          },
+          "type": "array"
+        },
+        "seeds": {
+          "items": {
+            "$ref": "#/definitions/Seed"
+          },
+          "type": "array"
+        },
+        "snapshot": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/definitions/ScenarioInput"
+          },
+          "type": "array"
+        },
+        "usage": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Usage"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "input",
+        "expect"
+      ],
+      "type": "object"
+    },
+    "ScenarioFile": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "text": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ScenarioInput": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "agent"
+          ]
+        },
+        {
+          "required": [
+            "interface"
+          ]
+        }
+      ],
+      "properties": {
+        "after": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "reject"
+          ],
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/ScenarioFile"
+          },
+          "type": "array"
+        },
+        "from": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "interface": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "message",
+            "app_event",
+            "integration_event",
+            "webhook",
+            "schedule",
+            "activation",
+            "agent_message",
+            "api",
+            "approval",
+            "answer",
+            "failure",
+            "driver"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "one_way": {
+          "type": "boolean"
+        },
+        "payload": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "source": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "speed": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "topic": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Schedule": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "day": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "every": {
+          "enum": [
+            "hour",
+            "day",
+            "week",
+            "month"
+          ],
+          "type": "string"
+        },
+        "on": {
+          "items": {
+            "enum": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "timezone": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "every",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "group": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "substitutes": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Substitute"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ScriptStep": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "send",
+            "request",
+            "delegate",
+            "reply",
+            "publish",
+            "tool",
+            "approval",
+            "advance",
+            "wait",
+            "cancel",
+            "accept",
+            "progress"
+          ],
+          "type": "string"
+        },
+        "after_input": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "due": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "duration": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/ScenarioFile"
+          },
+          "type": "array"
+        },
+        "group": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "id": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "parent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "title": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "to": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "until": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "action"
+      ],
+      "type": "object"
+    },
+    "Seed": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "StateCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "contains": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "expected": {},
+        "input": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "max_count": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_count": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "Substitute": {
+      "additionalProperties": false,
+      "properties": {
+        "replies": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "silent": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "System": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Agent"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "apiVersion": {
+          "enum": [
+            "agentsystem/v1alpha1"
+          ],
+          "type": "string"
+        },
+        "bindings": {
+          "$ref": "#/definitions/Bindings"
+        },
+        "capabilities": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Capability"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "evaluation_access": {
+          "$ref": "#/definitions/EvaluationAccess"
+        },
+        "evaluations": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Evaluation"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "evolution": {
+          "$ref": "#/definitions/Evolution"
+        },
+        "groups": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Group"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "interfaces": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Interface"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "System"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "policies": {
+          "$ref": "#/definitions/Policies"
+        },
+        "quality": {
+          "$ref": "#/definitions/QualityPolicy"
+        },
+        "scenarios": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Scenario"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "templates": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Agent"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        },
+        "triggers": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Trigger"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,95}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "name",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "Thresholds": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum_cost_usd": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "maximum_duration": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "minimum_score": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ToolCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "before": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "suffix": {
+          "type": "boolean"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "with": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "type": "object"
+    },
+    "ToolMock": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "fail": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "match": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "responses": {
+          "items": {
+            "$ref": "#/definitions/ToolResponse"
+          },
+          "type": "array"
+        },
+        "returns": {},
+        "set": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ToolResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "fail": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "match": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "returns": {},
+        "set": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "times": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Trigger": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "match": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "$ref": "#/definitions/Schedule"
+        },
+        "title": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "Usage": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_usd": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "tokens": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Verification": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_regressions": {
+          "type": "boolean"
+        },
+        "evaluations": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "memory": {
+          "enum": [
+            "none",
+            "copy"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "scripted",
+            "simulated",
+            "sandbox"
+          ],
+          "type": "string"
+        },
+        "pass_rate": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repetitions": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scenarios": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "WorkCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "progress": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "working",
+            "waiting",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "status"
+      ],
+      "type": "object"
+    }
+  }
+}

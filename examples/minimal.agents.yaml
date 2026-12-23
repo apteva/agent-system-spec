@@ -1,0 +1,6 @@
+apiVersion: agentsystem/v1alpha1
+kind: System
+name: Assistant
+agents:
+  assistant:
+    instructions: Answer questions about the project.

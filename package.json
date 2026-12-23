@@ -1,0 +1,5 @@
+{
+ "name":"@apteva/agent-system-spec","version":"0.1.0-alpha.1","type":"module","exports":"./index.ts",
+ "scripts":{"generate":"GOWORK=off go run ./cmd/schema > types.ts","test":"bun test && GOWORK=off go test ./..."},
+ "dependencies":{"yaml":"^2.8.2","ajv":"^8.17.1"}
+}

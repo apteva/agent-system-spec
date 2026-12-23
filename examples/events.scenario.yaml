@@ -1,0 +1,16 @@
+input:
+  kind: app_event
+  source: orders
+  topic: order.created
+  agent: manager
+  payload: {status: ready, quantity: 2}
+timeline:
+  - {kind: message, agent: manager, after: 5m, message: "Is the order ready?"}
+script:
+  - {agent: manager, action: reply, message: Received}
+  - {agent: manager, after_input: 2, action: reply, message: Ready}
+expect:
+  - observed: {after_input: 1, action: receive, agent: manager}
+  - observed: {after_input: 2, action: reply, agent: manager, within: 1m}
+  - response_received: {from: manager, contains: Ready}
+  - edge: {count: 0}

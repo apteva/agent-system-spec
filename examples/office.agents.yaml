@@ -1,0 +1,35 @@
+apiVersion: agentsystem/v1alpha1
+kind: System
+name: Office
+templates:
+  organizer:
+    instructions: Verify any proposed change and report the result.
+    mode: cautious
+agents:
+  manager:
+    name: Manager
+    instructions: Delegate document requests to the file manager.
+    communication:
+      delegate: [file-manager]
+    creation:
+      templates: [organizer]
+      max_children: 1
+  file-manager:
+    name: File Manager
+    template: organizer
+    capabilities: [files]
+groups:
+  operations:
+    agents: [manager, file-manager]
+interfaces:
+  assistant:
+    type: conversation
+    agent: manager
+capabilities:
+  files: {}
+bindings:
+  capabilities:
+    files: {type: app, name: storage, scope: project}
+policies:
+  communication: deny
+  max_agents: 4
