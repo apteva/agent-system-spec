@@ -87,7 +87,10 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.calls++
 		id = fmt.Sprintf("call-%d", m.calls)
 		m.mu.Unlock()
-		args, _ := json.Marshal(next.Args)
+		args := []byte("{}")
+		if next.Args != nil {
+			args, _ = json.Marshal(next.Args)
+		}
 		delta = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": id, "type": "function", "function": map[string]any{"name": next.Tool, "arguments": string(args)}}}}
 		finish = "tool_calls"
 	}

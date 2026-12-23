@@ -17,6 +17,7 @@ import (
 
 	team "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/conformance"
+	"github.com/apteva/agent-system-spec/runtimes/hermes"
 	"github.com/apteva/agent-system-spec/runtimes/openclaw"
 )
 
@@ -33,6 +34,7 @@ type runtime struct {
 }
 
 var runtimes = map[string]runtime{
+	"hermes":   {hermes.Build, func(c string) conformance.Driver { return &hermes.Driver{Command: c} }},
 	"openclaw": {openclaw.Build, func(c string) conformance.Driver { return &openclaw.Driver{Command: c} }},
 }
 
@@ -128,7 +130,7 @@ func compare(names []string) error {
 
 func build(args []string) error {
 	f := flag.NewFlagSet("build", flag.ExitOnError)
-	name, dir := f.String("runtime", "", "openclaw"), f.String("dir", "", "new folder")
+	name, dir := f.String("runtime", "", "hermes or openclaw"), f.String("dir", "", "new folder")
 	_ = f.Parse(args)
 	r, ok := runtimes[*name]
 	if f.NArg() != 2 || *dir == "" || !ok {
@@ -171,7 +173,7 @@ func build(args []string) error {
 
 func test(args []string) error {
 	f := flag.NewFlagSet("test", flag.ExitOnError)
-	name, command := f.String("runtime", "", "openclaw"), f.String("command", "", "program of the runtime")
+	name, command := f.String("runtime", "", "hermes or openclaw"), f.String("command", "", "program of the runtime")
 	only, dir := f.String("run", "", "only cases that match this pattern"), f.String("dir", "", "keep the files of each case here")
 	parallel, verbose := f.Int("parallel", 2, "cases at the same time"), f.Bool("v", false, "show what the model saw")
 	asJSON := f.Bool("json", false, "print the results as JSON")

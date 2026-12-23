@@ -1,0 +1,5 @@
+name: team-guard
+version: "0.1.0"
+description: Enforces the tool rules of an agent team file.
+provides_hooks:
+  - pre_tool_call

@@ -1,0 +1,159 @@
+// Package hermes runs a team on Hermes Agent.
+package hermes
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	team "github.com/apteva/agent-system-spec"
+)
+
+//go:embed runtime.yaml guard/plugin.yaml guard/__init__.py
+var files embed.FS
+
+// Runtime says what this adapter supports.
+func Runtime() team.Runtime {
+	b, _ := files.ReadFile("runtime.yaml")
+	r, err := team.ParseRuntime(b)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}
+
+type obj = map[string]any
+
+// server is the name of the bridge among the tool servers.
+const server = "team"
+
+// fixed is part of every configuration. Hermes would otherwise download and
+// enable more plugins by itself.
+var fixed = obj{"_config_version": 60, "security": obj{"allow_lazy_installs": false}}
+
+var other = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
+// toolName is the name that Hermes gives to a tool of an MCP server.
+func toolName(capability, tool string) (string, error) {
+	s := "mcp__" + other.ReplaceAllString(capability, "_") + "__" + other.ReplaceAllString(tool, "_")
+	if len(s) > 64 {
+		return "", fmt.Errorf("%s.%s: the name is too long for Hermes", capability, tool)
+	}
+	return s, nil
+}
+
+// Build returns the files for a Hermes home. Each agent becomes a profile.
+// Start adds the addresses and keys of one run.
+func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
+	if err := team.Blocked(Runtime().Compare(t, l)); err != nil {
+		return nil, err
+	}
+	servers := map[string]obj{}
+	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
+		b, c := l.Capabilities[k], t.Capabilities[k]
+		if b.MCP == nil {
+			return nil, fmt.Errorf("capabilities.%s: Hermes needs an MCP server", k)
+		}
+		if k == server {
+			return nil, fmt.Errorf("capabilities.%s: this name is taken on Hermes", k)
+		}
+		s := obj{}
+		if b.MCP.URL != "" {
+			s["url"] = b.MCP.URL
+			if b.MCP.TokenEnv != "" {
+				s["headers"] = obj{"Authorization": "Bearer ${" + b.MCP.TokenEnv + "}"}
+			}
+		} else {
+			env := obj{}
+			for _, name := range b.MCP.Env {
+				env[name] = "${" + name + "}"
+			}
+			s["command"], s["args"], s["env"] = b.MCP.Command, b.MCP.Args, env
+		}
+		if len(c.Tools) > 0 {
+			include := []string{}
+			for name := range c.Tools {
+				include = append(include, l.ToolName(k, name))
+			}
+			slices.Sort(include)
+			s["tools"] = obj{"include": include, "resources": false, "prompts": false}
+		}
+		servers[k] = s
+	}
+	out := map[string][]byte{}
+	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
+		if k == "default" {
+			return nil, errors.New("agents.default: this name is taken on Hermes")
+		}
+		a := t.Agent(k)
+		name := a.Model
+		if name == "" {
+			name = team.DefaultModel
+		}
+		m, ok := l.Models[name]
+		if !ok {
+			return nil, fmt.Errorf("models.%s: missing in the local file", name)
+		}
+		config := obj{"model": obj{"provider": m.Provider, "default": m.Model}}
+		if m.URL != "" {
+			p := obj{"api": m.URL, "transport": "chat_completions", "default_model": m.Model}
+			if m.KeyEnv != "" {
+				p["key_env"] = m.KeyEnv
+			}
+			config["providers"] = obj{m.Provider: p}
+		}
+		own := obj{server: obj{"url": "${TEAM_BRIDGE_URL}/" + k, "headers": obj{"Authorization": "Bearer ${TEAM_BRIDGE_TOKEN}"}}}
+		sets, open, tools := []string{"mcp-" + server}, []string{"mcp__" + server + "__"}, map[string][2]string{}
+		for _, c := range a.Capabilities {
+			own[c] = servers[c]
+			sets = append(sets, "mcp-"+c)
+			if len(t.Capabilities[c].Tools) == 0 {
+				open = append(open, "mcp__"+other.ReplaceAllString(c, "_")+"__")
+			}
+			for tool := range t.Capabilities[c].Tools {
+				full, err := toolName(c, l.ToolName(c, tool))
+				if err != nil {
+					return nil, err
+				}
+				if x, taken := tools[full]; taken {
+					return nil, fmt.Errorf("%s.%s and %s have the same name on Hermes", c, tool, x[0])
+				}
+				tools[full] = [2]string{c + "." + tool, t.Effect(k, c, tool)}
+			}
+		}
+		maps.Copy(config, obj{
+			"mcp_servers":       own,
+			"platform_toolsets": obj{"api_server": sets},
+			"plugins":           obj{"enabled": []string{"team-guard"}, "auto_update_check_hours": 0},
+			"approvals":         obj{"mode": "manual", "timeout": 86400, "unattended_mode": "deny"},
+			"memory":            obj{"memory_enabled": false, "user_profile_enabled": false},
+			"tools":             obj{"tool_search": obj{"enabled": "off"}},
+		})
+		maps.Copy(config, fixed)
+		dir := path.Join("profiles", k)
+		var err error
+		// Hermes reads YAML, and JSON is valid YAML.
+		if out[dir+"/config.yaml"], err = json.MarshalIndent(config, "", "  "); err != nil {
+			return nil, err
+		}
+		if out[dir+"/plugins/team-guard/rules.json"], err = json.MarshalIndent(obj{"tools": tools, "open": open}, "", "  "); err != nil {
+			return nil, err
+		}
+		for _, f := range []string{"plugin.yaml", "__init__.py"} {
+			out[dir+"/plugins/team-guard/"+f], _ = files.ReadFile("guard/" + f)
+		}
+		out[dir+"/SOUL.md"] = []byte(strings.TrimSpace(a.Instructions) + "\n\nThe tools of the server `team` reach the other agents and the owner. " +
+			"An answer to something you asked or handed over arrives as a new message, so end your turn while you wait. Your last text goes to the owner if the owner wrote to you.\n")
+	}
+	main := obj{"gateway": obj{"multiplex_profiles": true}, "plugins": obj{"auto_update_check_hours": 0}}
+	maps.Copy(main, fixed)
+	var err error
+	out["config.yaml"], err = json.MarshalIndent(main, "", "  ")
+	return out, err
+}

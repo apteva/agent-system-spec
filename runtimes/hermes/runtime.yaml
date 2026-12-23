@@ -1,0 +1,20 @@
+apiVersion: agentteam/v1alpha1
+kind: Runtime
+name: Hermes
+tested: Hermes Agent 1.0.8
+features:
+  send: {level: exact, note: "The bridge of this repository carries messages and work between the agents."}
+  request: {level: exact}
+  delegate: {level: exact}
+  contact_rules: {level: exact}
+  owner_messages: {level: exact}
+  offline_delivery: {level: exact}
+  work_status: {level: exact}
+  results: {level: exact}
+  schedules: {level: exact}
+  budget_tokens: {level: exact, note: "A turn that already runs is finished."}
+  loop_limit: {level: exact}
+  tools: {level: exact, note: "MCP servers only."}
+  tool_deny: {level: exact, note: "A small plugin checks every call."}
+  tool_ask: {level: exact}
+  models: {level: exact}

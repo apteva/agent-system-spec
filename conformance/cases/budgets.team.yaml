@@ -4,4 +4,4 @@ name: Budgets
 agents:
   lead:
     instructions: You answer greetings.
-    budget: {tokens: 1000, period: day}
+    budget: {tokens: 800, period: day}
