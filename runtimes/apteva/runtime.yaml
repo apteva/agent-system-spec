@@ -1,0 +1,19 @@
+apiVersion: agentteam/v1alpha1
+kind: Runtime
+name: Apteva
+tested: Apteva 0.100.51
+features:
+  send: {level: exact}
+  request: {level: exact}
+  delegate: {level: exact}
+  contact_rules: {level: exact}
+  owner_messages: {level: exact}
+  offline_delivery: {level: exact}
+  work_status: {level: exact}
+  schedules: {level: exact}
+  budget_tokens: {level: exact, note: "A turn that already runs is finished."}
+  loop_limit: {level: exact, note: "200 messages in an hour, then the owner is asked."}
+  tools: {level: exact, note: "Apps and connections. An MCP server becomes a connection, and the team file must list its tools."}
+  tool_deny: {level: exact}
+  tool_ask: {level: exact}
+  models: {level: exact}

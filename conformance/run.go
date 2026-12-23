@@ -98,6 +98,8 @@ type Options struct {
 	Parameters map[string]any
 	// Settle is how long to look for things that must not happen.
 	Settle time.Duration
+	// Slow multiplies all time limits, for a busy computer.
+	Slow float64
 	// Dir keeps the files of the run. Without it they are deleted.
 	Dir string
 }
@@ -119,6 +121,8 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	if c.Scenario.Within != "" {
 		within, _ = time.ParseDuration(c.Scenario.Within)
 	}
+	slow := max(1, o.Slow)
+	within = time.Duration(slow * float64(within))
 	dir := o.Dir
 	if dir == "" {
 		var err error
@@ -176,7 +180,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		res.Log = m.log.String()
 		m.mu.Unlock()
 	}()
-	starting, started := context.WithTimeout(ctx, 3*time.Minute)
+	starting, started := context.WithTimeout(ctx, time.Duration(slow*float64(3*time.Minute)))
 	defer started()
 	if err := d.Deploy(starting, Setup{Team: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
 		res.Detail = "deploy: " + err.Error()

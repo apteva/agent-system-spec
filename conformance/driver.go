@@ -39,7 +39,8 @@ type Driver interface {
 	Work(context.Context) ([]Work, error)
 
 	// Native turns an action into the tool call that a model on this runtime
-	// would make. Without a tool, the text ends the turn.
+	// would make. Without a tool, the text ends the turn. The action is empty
+	// when the script has nothing to do.
 	Native(agent string, a team.Action, p Prompt) (Native, error)
 }
 
@@ -65,6 +66,10 @@ type Native struct {
 	Tool string
 	Args map[string]any
 	Text string
+	// Again says that this step comes before the action, for example a call
+	// that a decision of the owner has allowed now. The model gets the action
+	// again next time.
+	Again bool
 }
 
 // Prompt is what the model saw when it decided.

@@ -141,7 +141,9 @@ func (m *model) decide(in chatRequest) Native {
 		p.Tools = append(p.Tools, x.Function.Name)
 	}
 	if agent == "" || len(p.Tools) == 0 {
-		return Native{Text: "Done."} // A title, a summary or another helper call.
+		// A title, a summary or another helper call.
+		m.note("a call without a script: agent %q, %d messages, %d tools", agent, len(in.Messages), len(p.Tools))
+		return Native{Text: "Done."}
 	}
 	for _, text := range p.Messages {
 		if !slices.Contains(m.received[agent], text) {
@@ -178,8 +180,16 @@ func (m *model) decide(in chatRequest) Native {
 			m.note("%s could not act: %v", agent, err)
 			return Native{Text: "Done."}
 		}
+		if n.Again {
+			q.todo = append([]team.Action{a}, q.todo...)
+		}
 		args, _ := json.Marshal(n.Args)
 		m.note("%s did: %s %s %s", agent, n.Tool, args, n.Text)
+		return n
+	}
+	// Nothing is scripted, but this runtime may expect a step from its models.
+	if n, err := m.native(agent, team.Action{}, p); err == nil && n.Tool != "" {
+		m.note("%s went on: %s", agent, n.Tool)
 		return n
 	}
 	return Native{Text: "Done."}
