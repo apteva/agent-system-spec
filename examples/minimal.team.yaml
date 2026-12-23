@@ -1,5 +1,5 @@
-apiVersion: agentsystem/v1alpha1
-kind: System
+apiVersion: agentteam/v1alpha1
+kind: Team
 name: Assistant
 agents:
   assistant:

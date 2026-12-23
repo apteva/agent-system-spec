@@ -1,282 +1,242 @@
-import Ajv from 'ajv'
-import { parseDocument, visit, stringify, isPair, isScalar } from 'yaml'
-import schema from './system.schema.json'
-import type { System, Agent, Budget, Pair, Scenario } from './types'
+import Ajv, { type ValidateFunction } from 'ajv'
+import { isPair, isScalar, parseDocument, stringify, visit } from 'yaml'
+import localSchema from './schema/local.schema.json'
+import qualitySchema from './schema/quality.schema.json'
+import runtimeSchema from './schema/runtime.schema.json'
+import teamSchema from './schema/team.schema.json'
+import type { Agent, Answer, Check, Local, Parameter, Quality, Runtime, Scenario, Team } from './types'
 export * from './types'
-const validate = new Ajv({ ownProperties: true }).compile<System>(schema)
 
-function readDocument(source: string): unknown {
-  if (new TextEncoder().encode(source).length > 2 << 20) throw Error('Definition exceeds 2 MiB')
+const ajv = new Ajv({ ownProperties: true, strict: false })
+const isTeam = ajv.compile<Team>(teamSchema)
+const isLocal = ajv.compile<Local>(localSchema)
+const isQuality = ajv.compile<Quality>(qualitySchema)
+const isRuntime = ajv.compile<Runtime>(runtimeSchema)
+
+export const owner = '@owner'
+
+function read<T>(source: string, valid: ValidateFunction<T>): T {
+  if (new TextEncoder().encode(source).length > 2 << 20) throw Error('the document exceeds 2 MiB')
   const doc = parseDocument(source, { stringKeys: false, uniqueKeys: true })
-  if (doc.errors.length || doc.warnings.length) throw Error('Invalid YAML or JSON')
-  visit(doc, (_, n, path) => {
-    if (isPair(n) && (!isScalar(n.key) || typeof n.key.value !== 'string')) throw Error('Expected a string key')
-    if (path.length > 80 || (n && typeof n === 'object' && ('anchor' in n && n.anchor || 'tag' in n && n.tag))) throw Error('Aliases or tags unsupported')
+  if (doc.errors.length || doc.warnings.length) throw Error('not valid YAML or JSON')
+  visit(doc, (_, node, path) => {
+    if (isPair(node) && (!isScalar(node.key) || typeof node.key.value !== 'string')) throw Error('a key must be text')
+    if (path.length > 80 || (node && typeof node === 'object' && (('anchor' in node && node.anchor) || ('tag' in node && node.tag)))) throw Error('aliases, tags and more than 40 levels are not allowed')
   })
-  return doc.toJS({ maxAliasCount: 0 })
-}
-const files=(list:{name:string}[]|undefined,message:boolean)=>{
-  if(!list?.length)return
-  if(!message)throw Error("only a message carries files")
-  if(list.length>10||list.some(f=>!f.name.trim()||f.name.length>255||/[\/\\\x00\r\n]/.test(f.name)))throw Error("invalid file name or count")
-}
-export function parseScenario(system: System, source: string): Scenario {
-  const scenario = readDocument(source)
-  return parseDefinition(JSON.stringify({...system,scenarios:{...system.scenarios,candidate:scenario}}),true).scenarios!.candidate
-}
-export function parseSystem(source: string): System {
-  return parseDefinition(source,false)
-}
-function parseDefinition(source: string, inline:boolean):System {
-  const value = readDocument(source)
-  if (!validate(value)) throw Error(JSON.stringify(validate.errors))
-  const check = (set: object | undefined, id: string) => {
-    if (!set || !Object.hasOwn(set,id)) throw Error('Unknown reference '+id)
-  }
-  const agent = (id: string) => check(value.agents,id)
-  if(value.policies?.max_agents!=null && Object.keys(value.agents).length>value.policies.max_agents)throw Error("agent count exceeds max_agents")
-  const quality = (q: System["quality"]) => {
-    if(q?.model) check(value.bindings?.models,q.model)
-    if(new TextEncoder().encode(q?.rubric??"").length>4096)throw Error("judge rubric exceeds 4096 bytes")
-  }
-  quality(value.quality)
-  const access=value.evaluation_access
-  access?.architects?.forEach(agent)
-  access?.app_triggers?.forEach(k=>check(value.capabilities,k))
-  for(const evaluation of Object.values(value.evaluations??{})){
-    quality(evaluation.quality)
-    if(evaluation.quality && (evaluation.mode??"scripted")==="scripted")throw Error("scripted evaluations cannot use a quality judge")
-    if(!evaluation.name)throw Error("invalid named evaluation")
-    if(new TextEncoder().encode(evaluation.name).length>160)throw Error("evaluation name too long")
-    if((evaluation.repetitions??0)>20) throw Error("at most 20 evaluation repetitions")
-    const keys=[evaluation.scenarios??"all"].flat()
-    if(keys.length>1&&keys.includes("all"))throw Error("select all or specific scenarios")
-    if(!evaluation.archived){
-      const selected=keys[0]==="all"?Object.keys(value.scenarios??{}):keys
-      if(selected.length*(evaluation.repetitions||1)>200)throw Error("at most 200 runs")
-      selected.forEach(k=>check(value.scenarios,k))
-      if(evaluation.schedule&&evaluation.schedule!=="manual"&&!selected.length)throw Error("scheduled evaluation requires scenarios")
-    }
-    const maximum=evaluation.thresholds?.maximum_duration
-    if(maximum&&duration(maximum)>3600)throw Error("evaluation maximum_duration exceeds one hour")
-
-  }
-  const evolution=value.evolution
-  if(evolution){
-    const changes=["instructions","model","reasoning","communication","create_agent","capabilities","permissions","groups","metadata","mode","proactivity","memory","templates","bindings","interfaces","triggers"]
-    for(const k of evolution.allowed_changes??[])if(!changes.includes(k)||evolution.protected?.includes(k))throw Error("unknown or protected change "+k)
-    for(const k of evolution.protected??[])if(!changes.includes(k)&&!["credentials","evolution_policy","policies","scenarios","creation"].includes(k))throw Error("unknown protected field "+k)
-    const v=evolution.verification
-    for(const id of v?.evaluations??[]){
-      check(value.evaluations,id)
-      if(value.evaluations?.[id]?.archived)throw Error("archived verification evaluation")
-    }
-    if((v?.repetitions??0)>20)throw Error("at most 20 repetitions")
-    if(v?.scenarios&&v.scenarios!=="all")check(value.scenarios,v.scenarios)
-    if(evolution.mode==="automatic"&&(!evolution.allowed_changes?.length||!Object.keys(value.scenarios??{}).length))throw Error("automatic evolution requires allowed_changes and scenarios")
-  }
-  budget(value.policies?.budget)
-  for(const t of Object.values(value.triggers??{})){
-    agent(t.agent)
-    const s=t.schedule
-    if(s){
-      if(t.capability||t.events?.length||Object.keys(t.match??{}).length)throw Error("use a schedule or events, not both")
-      if(!t.message?.trim()||new TextEncoder().encode(t.message).length>8192||new TextEncoder().encode(t.title??"").length>200)throw Error("a schedule needs a message of up to 8192 characters and a title of up to 200")
-      if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.at))throw Error("set at to a time such as 09:00")
-      if(s.timezone)try{
-        if(s.timezone==="Local")throw 0
-        new Intl.DateTimeFormat("en",{timeZone:s.timezone})
-      }catch{throw Error("unknown time zone "+s.timezone)}
-      if((s.every==="week")!==Boolean(s.on?.length))throw Error("a weekly schedule, and only that, lists its weekdays in on")
-      if(s.every==="month"?!((s.day??0)>=1&&s.day!<=31):s.day)throw Error("a monthly schedule, and only that, has a day from 1 to 31")
-      continue
-    }
-    if(t.message||t.title)throw Error("a message and title belong to a schedule")
-    check(value.capabilities,t.capability??"")
-    if(!t.events?.length||t.events.length>64)throw Error("list 1 to 64 events")
-  }
-  Object.values(value.groups ?? {}).forEach(g=>g.agents.forEach(agent))
-  Object.values(value.interfaces ?? {}).forEach(i=>agent(i.agent))
-  Object.entries(value.bindings?.capabilities ?? {}).forEach(([id,b])=>{
-    check(value.capabilities,id)
-    if ((b.type === 'connection') !== Boolean(b.service)) throw Error('Invalid service')
-  })
-  for (const [isTemplate, entries] of [[true,value.templates ?? {}],[false,value.agents]] as const) {
-    for(const a of Object.values(entries)){
-      if (a.template) {
-        if (isTemplate) throw Error('Nested template')
-        check(value.templates,a.template)
-      } else if(!a.instructions) throw Error('Missing instructions')
-      budget(a.budget)
-      if(a.model && !/^[a-z][a-z0-9_-]{0,95}$/.test(a.model)) throw Error('Invalid model alias')
-      for(const name of Object.keys(a.permissions ?? {})) {
-        if (!a.capabilities?.includes(name)) throw Error('Permission requires attached capability '+name)
-      }
-      a.capabilities?.forEach(id=>check(value.capabilities,id))
-      a.creation?.templates?.forEach(id=>check(value.templates,id))
-      for(const targets of Object.values(a.communication ?? {})) targets.forEach(agent)
-    }
-  }
-  for(const [key,c] of Object.entries(value.scenarios ?? {})){
-    if(c.input.kind==="driver"&&(!inline||key!=="candidate"))throw Error("driver requires inline fixture run")
-    const {input,scope,limits} = c
-    const inputs=[input,...c.timeline??[]]
-    if(inputs.length>64)throw Error("too many inputs")
-    for(const [i,input] of inputs.entries()){
-    if(input.interface && input.agent) throw Error("select one destination")
-    agent((input.interface ? value.interfaces?.[input.interface]?.agent : input.agent) ?? "")
-    if(input.after)duration(input.after)
-    const kind=input.kind??"message"
-    files(input.files,["message","agent_message"].includes(kind))
-    if(input.decision&&kind!=="approval"||input.from&&kind!=="agent_message")throw Error("unexpected decision or sender")
-    if(["message","failure","agent_message"].includes(kind)&&!input.message?.trim())throw Error("missing message")
-    if(input.speed!==undefined&&(kind!=="driver"||input.speed<1||input.speed>1e6))throw Error("invalid speed")
-    if(kind==="driver"&&(!input.one_way||!input.agent||!scope?.agents?.includes(input.agent)||!/^[a-z][a-z0-9_-]{0,95}$/.test(input.topic??"")||input.message||input.after||inputs.length!==1||Object.keys(scope.substitutes??{}).length||Object.keys(c.mocks??{}).length||Object.keys(c.fixtures??{}).length||c.script?.length||c.seeds?.length||c.snapshot||c.judge||c.clock||!c.expect.some(a=>a.probe?.kind==="completion")))throw Error("invalid driver input")
-    if(kind==="agent_message"){
-      agent(input.from??"")
-      if(input.from===(input.interface?value.interfaces?.[input.interface]?.agent:input.agent))throw Error("invalid sender")
-    }
-    if(["integration_event","webhook","app_event"].includes(kind)&&(!input.source?.trim()||!input.topic?.trim()||input.topic.includes("*")))throw Error("missing event")
-    if(["api","activation","schedule","approval"].includes(kind)&&!input.topic?.trim())throw Error("missing trigger")
-    const timed=kind==="schedule"?value.triggers?.[input.topic!]:undefined
-    if(timed&&(!timed.schedule||timed.agent!==(input.interface?value.interfaces?.[input.interface]?.agent:input.agent)||input.message||input.one_way))throw Error("a time trigger goes to its own agent and brings its own message")
-    if(kind==="approval"&&(!i||!input.decision))throw Error("invalid approval")
-    if(kind==="answer"&&(!i||!input.message?.trim()))throw Error("answer requires a prior question and a message")
-    }
-    if(!c.expect.length || c.expect.length>100 || (c.script?.length??0)>256 || (c.seeds?.length??0)>100 || Object.keys(c.mocks??{}).length>100) throw Error("invalid scenario size")
-    if(scope?.group && (scope.agents?.length || !value.groups?.[scope.group]?.agents.length)) throw Error("invalid group scope")
-    scope?.agents?.forEach(agent)
-    for(const [id,sub] of Object.entries(scope?.substitutes??{})){agent(id);if(!!sub.replies?.length===!!sub.silent) throw Error("invalid substitute")}
-    date(c.clock)
-    Object.keys(c.usage??{}).forEach(agent)
-    const seconds=limits?.duration?duration(limits.duration):0
-    if(input.kind==="driver"?seconds*(input.speed??1)>=2**63/1e9:(limits?.turns??0)>1000||seconds>3600)throw Error("invalid limits")
-    for(const [name,m] of Object.entries(c.mocks??{})){
-      if(name.startsWith("system_"))throw Error("invalid mock")
-      if((m.responses?.length??0)>20)throw Error("at most 20 responses")
-      if(m.responses?.length&&(m.returns!=null||m.fail||Object.keys({...m.match,...m.set}).length))throw Error("put returns, fail, match and set inside responses")
-      for(const x of m.responses?.length?m.responses:[m]){
-        if(x.fail&&Object.keys(x.set??{}).length)throw Error("a failed mock cannot change state")
-        if((x.returns!=null)===!!x.fail)throw Error("choose returns or fail")
-      }
-      if(m.capability) check(value.capabilities,m.capability)
-    }
-    const ids=new Set(["input"])
-    let last=1
-    for(const step of c.script??[]){
-      const n=step.after_input||1
-      if(n<last||n>inputs.length)throw Error("invalid input sequence")
-      last=n
-      agent(step.agent)
-      if(step.id && ids.has(step.id)||step.parent && !ids.has(step.parent))throw Error("invalid interaction reference")
-      files(step.files,["send","request","delegate","reply","publish"].includes(step.action))
-      if(step.action==="advance")duration(step.duration??"")
-      else if(step.action==="tool"||step.action==="approval"){if(!step.tool)throw Error("missing tool")}
-      else if(step.action==="wait"||step.action==="cancel"){
-        if(!step.parent||!step.message?.trim())throw Error(step.action+" requires a parent and a reason")
-        date(step.until)
-      }else if(step.action==="progress"){
-        if(!step.parent||!step.message?.trim())throw Error("progress requires a parent and a message")
-      }else if(step.action==="accept"){
-        if(!step.title?.trim())throw Error("accept requires a title")
-        date(step.due)
-        if(step.id)ids.add(step.id)
-      }else{
-        date(step.due)
-        if(!step.message)throw Error("missing message")
-        if(["send","request","delegate"].includes(step.action)&&!(step.action==="request"&&step.to===owner))agent(step.to??"")
-        if(step.action==="publish"&&!value.groups?.[step.group??""]?.agents.length)throw Error("missing group")
-        if(step.id)ids.add(step.id)
-      }
-    }
-    const probes=new Set<string>()
-    for(const a of c.expect){
-      if(a.probe){
-        if(input.kind!=="driver"||!a.probe.kind||!/^[a-z][a-z0-9_-]{0,95}$/.test(a.probe.id)||probes.has(a.probe.id))throw Error("invalid driver probe")
-        const p=a.probe
-        if(p.status&&(p.kind!=="http"||p.status<100||p.status>599)||p.at_most&&(p.kind!=="iterations"||p.at_most<1))throw Error("invalid probe constraint")
-        if(p.within){if(p.kind!=="duration")throw Error("invalid duration probe");duration(p.within)}
-        probes.add(a.probe.id)
-      }else if(input.kind==="driver"&&!a.tool_called&&!a.no_tool_called)throw Error("invalid driver check")
-      const tool=a.tool_called??a.no_tool_called
-      if(input.kind==="driver"&&tool?.agent&&!scope?.agents?.includes(tool.agent))throw Error("tool outside driver scope")
-      if(tool&&Object.keys(tool.with??{}).length&&(tool.before||input.kind==="driver"))throw Error("argument checks do not take ordering or fixture runs")
-      if(tool?.suffix&&(!tool.tool.trim()||tool.before))throw Error("invalid suffix check")
-      if(a.observed){
-        const o=a.observed
-        if(!o.action||!o.after_input||o.after_input<1||o.after_input>inputs.length)throw Error("invalid observation")
-        if(o.tool&&!["tool","approval","failed_tool"].includes(o.action))throw Error("invalid tool filter")
-        if(o.agent)agent(o.agent)
-        if(o.within)duration(o.within)
-      }
-      if(Object.keys(a).filter(k=>k!=="critical").length!==1)throw Error("one check per expectation")
-      const pair=a.agent_delegated??a.agent_requested??a.message_sent??a.response_received
-      if(pair){if(pair.from!==owner)agent(pair.from);if(pair.to&&pair.to!=="@operator"&&pair.to!==owner)agent(pair.to)}
-      if(a.work)agent(a.work.owner)
-      if(a.budget_reached){agent(a.budget_reached.agent);if(!a.budget_reached.percent)throw Error("budget check requires a percentage")}
-      const t=a.tool_called??a.no_tool_called??a.approval_requested
-      if(t?.agent)agent(t.agent)
-      if(a.no_tool_called?.before)throw Error("no_tool_called does not take before")
-      const x=a.state
-      if(x?.min_count!=null&&x?.max_count!=null&&x.max_count<x.min_count)throw Error("invalid count range")
-      if(x&&x.expected==null&&!x.contains&&x.min_count==null&&x.max_count==null)throw Error("missing state assertion")
-    }
-  }
+  const value: unknown = doc.toJS({ maxAliasCount: 0 })
+  if (!valid(value)) throw Error((valid.errors ?? []).map(e => `${e.instancePath} ${e.message}`).join('\n'))
   return value
 }
-/** The project owner as a recipient of requests. Never a sender in input. */
-export const owner="@owner"
-function budget(b:Budget|undefined){
-  if(b&&!b.cost_usd&&!b.tokens)throw Error("a budget needs cost_usd or tokens")
+const need = (set: object | undefined, key: string, what: string) => {
+  if (!set || !Object.hasOwn(set, key)) throw Error(`unknown ${what} ${JSON.stringify(key)}`)
 }
-function date(value:string|undefined){
-  if(value&&(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)||!Number.isFinite(Date.parse(value))))throw Error("invalid RFC 3339 time")
-}
-function duration(value:string){
-  const units:Record<string,number>={ns:1e-9,us:1e-6,"µs":1e-6,"μs":1e-6,ms:.001,s:1,m:60,h:3600}
-  let total=0
-  const rest=value.replace(/^\+/,"").replace(/(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)/g,(_,n,u)=>{total+=Number(n)*units[u];return ""})
-  if(rest||total<1e-9||total>9223372036)throw Error("invalid duration")
-  return total
-}
-/** Text conditions on one message. Equals and starts_with ignore outer spaces. */
-export function matchesText(pair: Pair, message: string): boolean {
-  const text=message.trim()
-  return message.includes(pair.contains??"")&&(!pair.equals||text===pair.equals.trim())&&
-    text.startsWith((pair.starts_with??"").trim())&&(!pair.not_contains||!message.includes(pair.not_contains))
-}
-export function serializeSystem(system:System): string {
-  const text=stringify(system,{aliasDuplicateObjects:false})
-  parseSystem(text)
-  return text
-}
+const fail = (bad: unknown, message: string) => { if (bad) throw Error(message) }
 
-// Apply behavior defaults only. A template never contributes permissions,
-// app access, communication relationships or agent creation authority.
-export function resolveAgent(system: System, id: string): Agent {
-  if (!Object.hasOwn(system.agents, id)) throw Error('Unknown agent ' + id)
-  const agent = system.agents[id]
-  const result = structuredClone(agent)
-  result.name ??= id
-  if (agent.template) {
-    const template = system.templates?.[agent.template]
-    if (!template || !Object.hasOwn(system.templates!, agent.template)) throw Error('Unknown template ' + agent.template)
-    for (const key of ['instructions', 'mode', 'proactivity', 'memory', 'model', 'reasoning'] as const) {
-      if (result[key] === undefined && template[key] !== undefined) {
-        Object.assign(result, { [key]: structuredClone(template[key]) })
-      }
+const placeholder = /\\?\{\{([^{}]*)\}\}/g
+function fits(p: Parameter, v: unknown) {
+  if (p.type === 'string' || p.type === 'boolean') return typeof v === p.type
+  return typeof v === 'number' && Number.isFinite(v) && (p.type === 'number' || Number.isInteger(v))
+}
+function accepts(p: Parameter, v: unknown) {
+  return fits(p, v) && (!p.options?.length || p.options.some(o => String(o) === String(v)))
+}
+function schema(s: Record<string, unknown> | undefined, object: boolean) {
+  if (!s) return
+  const kind = s.type as string
+  const own: Record<string, string[]> = {
+    object: ['properties', 'required', 'additionalProperties'], array: ['items', 'minItems', 'maxItems'], string: ['minLength', 'maxLength'],
+    number: ['minimum', 'maximum'], integer: ['minimum', 'maximum'], boolean: [],
+  }
+  fail(typeof kind !== 'string' || !Object.hasOwn(own, kind) || (object && kind !== 'object'), 'a schema needs one type')
+  const child = (v: unknown) => {
+    fail(!v || typeof v !== 'object' || Array.isArray(v), 'expected a schema')
+    schema(v as Record<string, unknown>, false)
+  }
+  for (const [k, v] of Object.entries(s)) {
+    fail(!['type', 'description', 'enum', ...own[kind]].includes(k), `${k} cannot be used for ${kind}`)
+    fail(k === 'description' && typeof v !== 'string', 'description must be text')
+    fail(k === 'enum' && (!Array.isArray(v) || !v.length), 'enum must list values')
+    fail(k === 'additionalProperties' && typeof v !== 'boolean', 'additionalProperties must be true or false')
+    fail(['minimum', 'maximum'].includes(k) && typeof v !== 'number', `${k} must be a number`)
+    fail(/^(min|max)(Items|Length)$/.test(k) && !(Number.isInteger(v) && (v as number) >= 0), `${k} must be a number`)
+    if (k === 'items') child(v)
+    if (k === 'properties') {
+      fail(!v || typeof v !== 'object' || Array.isArray(v), 'properties must hold schemas')
+      Object.values(v as object).forEach(child)
+    }
+    if (k === 'required') {
+      fail(!Array.isArray(v), 'required must be a list')
+      ;(v as unknown[]).forEach(x => need(s.properties as object, String(x), 'field'))
     }
   }
-  return result
 }
 
-export function communicationEnabled(s: System): boolean {
-  return Object.keys(s.agents).length > 0
+export function parseTeam(source: string): Team {
+  const t = read(source, isTeam)
+  const agent = (k: string) => need(t.agents, k, 'agent')
+  const text = (...list: (string | undefined)[]) => {
+    for (const s of list) for (const m of (s ?? '').matchAll(placeholder)) if (!m[0].startsWith('\\')) need(t.parameters, m[1], 'parameter')
+  }
+  const budget = (b: Team['budget']) => fail(b && !b.cost_usd && !b.tokens, 'a budget needs cost_usd or tokens')
+  const skills = (list?: string[]) => list?.forEach(k => need(t.skills, k, 'skill'))
+  const count = Object.keys(t.agents).length
+  fail(!count, 'a team needs at least one agent')
+  fail(t.limits?.agents && count > t.limits.agents, 'limits.agents: the team already has more agents')
+  if (t.entry) agent(t.entry)
+  budget(t.budget)
+  t.required_extensions?.forEach(k => fail(!/^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$/.test(k), 'invalid extension name'))
+  for (const [k, p] of Object.entries(t.parameters ?? {})) {
+    fail(p.options?.some(o => !fits(p, o)) || (p.default != null && !accepts(p, p.default)), `parameters.${k}: wrong value`)
+  }
+  for (const c of Object.values(t.capabilities ?? {})) {
+    for (const x of Object.values(c.tools ?? {})) { schema(x.input, true); schema(x.output, false) }
+    for (const x of Object.values(c.events ?? {})) schema(x.payload, true)
+  }
+  for (const x of Object.values(t.skills ?? {})) {
+    const web = x.source.startsWith('https://')
+    fail(web ? /^https:\/\/$|[@ ]/.test(x.source) : /^\/|[\\:]/.test(x.source) || x.source.split('/').includes('..'), 'use a path inside the folder or an https address')
+  }
+  for (const p of Object.values(t.templates ?? {})) { skills(p.skills); schema(p.result, true); text(p.instructions) }
+  for (const a of Object.values(t.agents)) {
+    if (a.template) need(t.templates, a.template, 'template')
+    else fail(!a.instructions, 'an agent needs instructions or a template')
+    a.capabilities?.forEach(k => need(t.capabilities, k, 'capability'))
+    for (const [k, p] of Object.entries(a.permissions ?? {})) {
+      fail(!a.capabilities?.includes(k), `the agent does not have the capability ${k}`)
+      const names = [...p.allow ?? [], ...p.ask ?? [], ...p.deny ?? []]
+      names.forEach(n => need(t.capabilities?.[k].tools, n, 'tool'))
+      fail(new Set(names).size !== names.length, 'a tool has two rules')
+    }
+    Object.values(a.communication ?? {}).flat().forEach(agent)
+    if (a.creation) {
+      fail(a.creation.max < 1 || (!a.creation.templates?.length && !a.creation.any_instructions), 'creation needs max and templates or any_instructions')
+      a.creation.templates?.forEach(k => need(t.templates, k, 'template'))
+    }
+    skills(a.skills); budget(a.budget); schema(a.result, true); text(a.instructions, a.description)
+  }
+  const bytes = (s?: string) => new TextEncoder().encode(s ?? '').length
+  for (const x of Object.values(t.triggers ?? {})) {
+    agent(x.agent)
+    fail(!x.schedule === !x.event, 'set either schedule or event')
+    fail(bytes(x.message) > 8192 || bytes(x.title) > 200, 'the message or title is too long')
+    text(x.message, x.title)
+    if (x.event) {
+      need(t.capabilities, x.event.capability, 'capability')
+      fail(!x.event.names.length, 'name at least one event')
+      x.event.names.forEach(n => need(t.capabilities?.[x.event!.capability].events, n, 'event'))
+      continue
+    }
+    const s = x.schedule!
+    fail(!x.message, 'a schedule needs a message')
+    fail(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.at), 'set at to a time such as 09:00')
+    if (s.timezone) try {
+      if (s.timezone === 'Local') throw 0
+      new Intl.DateTimeFormat('en', { timeZone: s.timezone })
+    } catch { throw Error('unknown time zone ' + s.timezone) }
+    fail((s.every === 'week') !== Boolean(s.on?.length), 'a weekly schedule, and only that, lists its weekdays in on')
+    fail(s.every === 'month' ? !(s.day && s.day <= 31) : s.day, 'a monthly schedule, and only that, has a day from 1 to 31')
+  }
+  return t
 }
 
-export function canInitiate(s: System, from: string, action: string, to: string): boolean {
-  if (from === to || !Object.hasOwn(s.agents, from) || !Object.hasOwn(s.agents, to)) return false
-  if (action === "publish") action = "send"
-  if (action !== "send" && action !== "request" && action !== "delegate") return false
-  return s.policies?.communication === "allow" || !!s.agents[from].communication?.[action]?.includes(to)
+/** One agent with the behavior of its template filled in. */
+export function resolveAgent(t: Team, key: string): Agent {
+  need(t.agents, key, 'agent')
+  const a = structuredClone(t.agents[key])
+  const p = a.template ? t.templates?.[a.template] : undefined
+  a.name ??= key
+  if (p) {
+    for (const k of ['description', 'instructions', 'model', 'effort', 'skills', 'result'] as const) {
+      if (a[k] === undefined && p[k] !== undefined) Object.assign(a, { [k]: structuredClone(p[k]) })
+    }
+    if (p.extensions) a.extensions = { ...structuredClone(p.extensions), ...a.extensions }
+  }
+  return a
 }
+
+export function mayContact(t: Team, from: string, action: 'send' | 'request' | 'delegate', to: string): boolean {
+  if (from === to || !Object.hasOwn(t.agents, from)) return false
+  if (to === owner) return action !== 'delegate'
+  return Object.hasOwn(t.agents, to) && !!t.agents[from].communication?.[action]?.includes(to)
+}
+
+export function parseLocal(source: string): Local {
+  const l = read(source, isLocal)
+  for (const b of Object.values(l.capabilities ?? {})) {
+    fail(!b.mcp === !b.native, 'set either mcp or native')
+    fail(b.mcp && !b.mcp.url === !b.mcp.command, 'an MCP server has either a url or a command')
+  }
+  l.accept?.forEach(feature)
+  return l
+}
+
+export const features = ['send', 'request', 'delegate', 'contact_rules', 'offline_delivery', 'owner_messages', 'loop_limit', 'tools', 'tool_deny', 'tool_ask',
+  'work_status', 'results', 'schedules', 'events', 'budget_tokens', 'budget_cost', 'models', 'effort', 'skills', 'creation']
+const feature = (k: string) => fail(!features.includes(k), 'unknown feature ' + k)
+
+export function parseRuntime(source: string): Runtime {
+  const r = read(source, isRuntime)
+  for (const [k, s] of Object.entries(r.features)) { feature(k); fail(s.level !== 'exact' && !s.note, k + ': say what differs') }
+  return r
+}
+
+export function parseQuality(t: Team, source: string): Quality {
+  const q = read(source, isQuality)
+  Object.values(q.scenarios).forEach(s => scenario(t, s))
+  for (const e of Object.values(q.evaluations ?? {})) {
+    e.scenarios?.forEach(k => need(q.scenarios, k, 'scenario'))
+    fail((e.repetitions ?? 0) > 20, 'at most 20 repetitions')
+    fail(e.judge && e.mode !== 'model', 'a judge needs model runs')
+  }
+  const c = q.changes
+  c?.allowed?.forEach(k => fail(c.protected?.includes(k), k + ' is both allowed and protected'))
+  c?.require?.forEach(k => need(q.evaluations, k, 'evaluation'))
+  fail(c?.mode === 'automatic' && (!c.allowed?.length || !c.require?.length), 'automatic needs allowed and require')
+  return q
+}
+
+function scenario(t: Team, s: Scenario) {
+  const agent = (k: string) => need(t.agents, k, 'agent')
+  const tool = (c: string, k: string) => { need(t.capabilities, c, 'capability'); need(t.capabilities![c].tools, k, 'tool') }
+  const anyTool = (k: string) => fail(!Object.values(t.capabilities ?? {}).some(c => c.tools && Object.hasOwn(c.tools, k)), 'unknown tool ' + k)
+  const one = (x: object, what: string) => fail(Object.keys(x).length !== 1, `${what} has exactly one field`)
+  const check = (c: Check) => {
+    one(c, 'a check')
+    for (const x of [c.received, c.not_received, c.answered, c.asked, c.work]) if (x) agent(x.agent)
+    for (const x of [c.called, c.not_called]) if (x) tool(x.capability, x.tool)
+    if (c.held) anyTool(c.held)
+  }
+  fail(!s.steps.length || !s.expect.length, 'needs steps and expect')
+  fail(s.within && !/^(\d+(ms|s|m|h))+$/.test(s.within), 'within must be a time such as 90s')
+  for (const x of s.steps) {
+    one(x, 'a step')
+    if (x.send) agent(x.send.to)
+    if (x.answer) agent(x.answer.to)
+    if (x.stop ?? x.start) agent((x.stop ?? x.start)!)
+    if (x.approve ?? x.reject) anyTool((x.approve ?? x.reject)!)
+    if (x.trigger) need(t.triggers, x.trigger, 'trigger')
+    if (x.event) { need(t.capabilities, x.event.capability, 'capability'); need(t.capabilities![x.event.capability].events, x.event.name, 'event') }
+    if (x.await) { check(x.await); fail(x.await.not_called || x.await.not_received, 'await something that happens') }
+  }
+  for (const [c, tools] of Object.entries(s.tools ?? {})) for (const [k, answers] of Object.entries(tools)) {
+    tool(c, k)
+    answers.forEach((a: Answer) => {
+      fail((a.returns != null) === !!a.fails, 'set either returns or fails')
+      const output = t.capabilities![c].tools![k].output
+      fail(a.returns != null && output && !ajv.validate(output, a.returns), 'the answer does not fit the output of the tool')
+    })
+  }
+  for (const line of s.script ?? []) {
+    agent(line.agent)
+    fail(!line.do.length, 'a line needs do')
+    for (const a of line.do) {
+      one(a, 'an action')
+      if (a.call) tool(a.call.capability, a.call.tool)
+      const x = a.send ?? a.request ?? a.delegate
+      if (x && x.to !== owner) agent(x.to)
+    }
+  }
+  s.expect.forEach(check)
+}
+
+export const serialize = (doc: Team | Local | Quality | Runtime) => stringify(doc, { aliasDuplicateObjects: false })

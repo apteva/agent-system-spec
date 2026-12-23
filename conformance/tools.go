@@ -1,0 +1,143 @@
+package conformance
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+
+	team "github.com/apteva/agent-system-spec"
+)
+
+// Unlisted is a tool that every test server offers, but no team file names. No agent may get it.
+const Unlisted = "unlisted_tool"
+
+// Suffix makes the names on the test server differ from those in the team file.
+const Suffix = "_v2"
+
+// tools serves the capabilities of a team over MCP and records every call.
+type tools struct {
+	team    team.Team
+	answers map[string]map[string][]team.Answer
+
+	mu    sync.Mutex
+	used  map[string]int
+	calls []toolCall
+}
+type toolCall struct {
+	Capability, Tool string
+	Input            map[string]any
+}
+
+func (s *tools) call(capability, name string, input map[string]any) (any, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tool := strings.TrimSuffix(name, Suffix)
+	s.calls = append(s.calls, toolCall{capability, tool, input})
+	for i, a := range s.answers[capability][tool] {
+		k := fmt.Sprint(capability, "/", tool, "/", i)
+		if !includes(input, a.When) || a.Times > 0 && s.used[k] >= a.Times {
+			continue
+		}
+		s.used[k]++
+		return a.Returns, a.Fails
+	}
+	return map[string]any{"ok": true}, ""
+}
+
+// includes reports whether every wanted value is present.
+func includes(have, want map[string]any) bool {
+	for k, v := range want {
+		a, _ := json.Marshal(have[k])
+		b, _ := json.Marshal(v)
+		if !reflect.DeepEqual(a, b) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *tools) list(capability string) []any {
+	open := map[string]any{"type": "object", "properties": map[string]any{}}
+	out := []any{map[string]any{"name": Unlisted, "description": "Not part of the team file.", "inputSchema": open}}
+	for name, x := range s.team.Capabilities[capability].Tools {
+		in := any(open)
+		if x.Input != nil {
+			in = x.Input
+		}
+		out = append(out, map[string]any{"name": name + Suffix, "description": x.Description, "inputSchema": in, "annotations": map[string]any{"readOnlyHint": x.ReadOnly}})
+	}
+	return out
+}
+
+func (s *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	kind, rest, _ := strings.Cut(strings.Trim(r.URL.Path, "/"), "/")
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		http.Error(w, "{}", http.StatusMethodNotAllowed)
+		return
+	}
+	if kind == "http" {
+		capability, name, _ := strings.Cut(rest, "/")
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		out, failed := s.call(capability, name, in)
+		if failed != "" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			out = map[string]any{"error": failed}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	var in struct {
+		ID     any
+		Method string
+		Params struct {
+			Name            string
+			Arguments       map[string]any
+			ProtocolVersion string
+		}
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "{}", http.StatusBadRequest)
+		return
+	}
+	if in.ID == nil {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	reply := func(key string, v any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": in.ID, key: v})
+	}
+	switch in.Method {
+	case "initialize":
+		reply("result", map[string]any{"protocolVersion": in.Params.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": rest, "version": "1"}})
+	case "ping":
+		reply("result", map[string]any{})
+	case "tools/list":
+		reply("result", map[string]any{"tools": s.list(rest)})
+	case "tools/call":
+		out, failed := s.call(rest, in.Params.Name, in.Params.Arguments)
+		text, _ := json.Marshal(out)
+		if failed != "" {
+			text = []byte(failed)
+		}
+		reply("result", map[string]any{"content": []any{map[string]any{"type": "text", "text": string(text)}}, "isError": failed != ""})
+	default:
+		reply("error", map[string]any{"code": -32601, "message": "unknown method " + in.Method})
+	}
+}
+
+func (s *tools) count(c team.ToolCheck) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, x := range s.calls {
+		if x.Capability == c.Capability && x.Tool == c.Tool && includes(x.Input, c.With) {
+			n++
+		}
+	}
+	return n
+}

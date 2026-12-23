@@ -1,0 +1,20 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  reached:
+    description: New work waits once the budget is used, and the owner is asked.
+    covers: [BUD-1]
+    within: 150s
+    steps:
+      - send: {to: lead, message: Greeting one.}
+      - await: {answered: {agent: lead, contains: Hello one}}
+      - send: {to: lead, message: Greeting two.}
+      - await: {asked: {agent: lead, contains: udget}}
+      - send: {to: lead, message: Greeting three.}
+    script:
+      - {agent: lead, when: Greeting one, do: [{reply: {message: Hello one.}}]}
+      - {agent: lead, when: Greeting two, do: [{reply: {message: Hello two.}}]}
+      - {agent: lead, when: Greeting three, do: [{reply: {message: Hello three.}}]}
+    expect:
+      - asked: {agent: lead, contains: udget}
+      - not_received: {agent: lead, contains: Greeting three}

@@ -1,0 +1,7 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Budgets
+agents:
+  lead:
+    instructions: You answer greetings.
+    budget: {tokens: 1000, period: day}

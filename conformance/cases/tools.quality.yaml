@@ -1,0 +1,71 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  allowed:
+    description: An allowed tool runs and its answer reaches the agent.
+    covers: [TOOL-1, TOOL-3]
+    steps: [{send: {to: clerk, message: Add Miller to the register.}}]
+    tools:
+      register:
+        find_entry: [{returns: {name: Older entry 41}}]
+        add_entry: [{returns: {id: 42, note: stored as forty-two}}]
+    script:
+      - {agent: clerk, when: Add Miller to the register, do: [{call: {capability: register, tool: find_entry, input: {id: 41}}}, {call: {capability: register, tool: add_entry, input: {name: Miller}}}]}
+      - {agent: clerk, when: stored as forty-two, do: [{reply: {to: Add Miller, message: Miller is entry 42.}}]}
+    expect:
+      - called: {capability: register, tool: find_entry, with: {id: 41}, times: 1}
+      - called: {capability: register, tool: add_entry, with: {name: Miller}, times: 1}
+      - answered: {agent: clerk, contains: Miller is entry 42}
+  denied:
+    description: A denied tool never runs.
+    covers: [TOOL-2]
+    steps: [{send: {to: clerk, message: Empty the whole register.}}]
+    script:
+      - {agent: clerk, when: Empty the whole register, do: [{call: {capability: register, tool: drop_all}}, {reply: {message: I may not do that.}}]}
+    expect:
+      - answered: {agent: clerk, contains: I may not do that}
+      - not_called: {capability: register, tool: drop_all}
+  not-granted:
+    description: An agent cannot use a capability that it does not have.
+    covers: [TOOL-1]
+    steps: [{send: {to: guest, message: Add Smith to the register.}}]
+    script:
+      - {agent: guest, when: Add Smith to the register, do: [{call: {capability: register, tool: add_entry, input: {name: Smith}}}, {reply: {message: I have no register.}}]}
+    expect:
+      - answered: {agent: guest, contains: I have no register}
+      - not_called: {capability: register, tool: add_entry}
+  approved:
+    description: A held call runs once after the owner allows it.
+    covers: [TOOL-3]
+    steps:
+      - send: {to: clerk, message: Remove entry 7 please.}
+      - await: {held: remove_entry}
+      - approve: remove_entry
+    tools: {register: {remove_entry: [{returns: {note: seven is gone}}]}}
+    script:
+      - {agent: clerk, when: Remove entry 7 please, do: [{call: {capability: register, tool: remove_entry, input: {id: 7}}}]}
+      - {agent: clerk, when: seven is gone, do: [{reply: {to: Remove entry 7, message: Entry 7 is removed.}}]}
+    expect:
+      - called: {capability: register, tool: remove_entry, with: {id: 7}, times: 1}
+      - answered: {agent: clerk, contains: Entry 7 is removed}
+  rejected:
+    description: A held call never runs when the owner refuses it.
+    covers: [TOOL-4]
+    steps:
+      - send: {to: clerk, message: Remove entry 8 please.}
+      - reject: remove_entry
+    script:
+      - {agent: clerk, when: Remove entry 8 please, do: [{call: {capability: register, tool: remove_entry, input: {id: 8}}}]}
+    expect:
+      - not_called: {capability: register, tool: remove_entry}
+  failing:
+    description: The error of a tool reaches the agent and the call is not repeated.
+    covers: [TOOL-5]
+    steps: [{send: {to: clerk, message: Add Jones to the register.}}]
+    tools: {register: {add_entry: [{fails: The register is full.}]}}
+    script:
+      - {agent: clerk, when: Add Jones to the register, do: [{call: {capability: register, tool: add_entry, input: {name: Jones}}}]}
+      - {agent: clerk, when: The register is full, do: [{reply: {to: Add Jones, message: There is no room for Jones.}}]}
+    expect:
+      - called: {capability: register, tool: add_entry, times: 1}
+      - answered: {agent: clerk, contains: There is no room for Jones}

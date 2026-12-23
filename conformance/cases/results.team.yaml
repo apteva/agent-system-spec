@@ -1,0 +1,14 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Results
+entry: lead
+agents:
+  lead:
+    instructions: You lead the team.
+    communication: {delegate: [desk]}
+  desk:
+    instructions: You measure things.
+    result:
+      type: object
+      properties: {meters: {type: number, minimum: 0}, room: {type: string}}
+      required: [meters, room]

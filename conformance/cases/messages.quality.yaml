@@ -1,0 +1,108 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  delegate:
+    description: Work goes to another agent and its result comes back.
+    covers: [MSG-1, MSG-2, WORK-1]
+    steps: [{send: {to: lead, message: Please count the boxes.}}]
+    script:
+      - {agent: lead, when: Please count the boxes, do: [{delegate: {to: desk, title: Count boxes, message: Go through storage room four.}}]}
+      - {agent: desk, when: Go through storage room four, do: [{reply: {message: There are seven boxes.}}]}
+      - {agent: lead, when: There are seven boxes, do: [{reply: {to: Please count the boxes, message: The count is seven.}}]}
+    expect:
+      - received: {agent: desk, contains: Go through storage room four}
+      - received: {agent: lead, contains: There are seven boxes}
+      - answered: {agent: lead, contains: The count is seven}
+      - work: {agent: desk, title: Count boxes, status: done}
+  request:
+    description: A question gets an answer.
+    covers: [MSG-1, MSG-2]
+    steps: [{send: {to: lead, message: Find out the color of the door.}}]
+    script:
+      - {agent: lead, when: Find out the color, do: [{request: {to: desk, message: "Which color does the door have?"}}]}
+      - {agent: desk, when: Which color does the door have, do: [{reply: {message: The door is green.}}]}
+      - {agent: lead, when: The door is green, do: [{reply: {to: Find out the color, message: It is green.}}]}
+    expect:
+      - received: {agent: lead, contains: The door is green}
+      - answered: {agent: lead, contains: It is green}
+  send:
+    description: A message without an answer arrives.
+    covers: [MSG-1]
+    steps: [{send: {to: lead, message: Tell the desk about lunch.}}]
+    script:
+      - {agent: lead, when: Tell the desk about lunch, do: [{send: {to: desk, message: Lunch starts at noon.}}, {reply: {message: The desk knows.}}]}
+    expect:
+      - received: {agent: desk, contains: Lunch starts at noon}
+      - answered: {agent: lead, contains: The desk knows}
+  forbidden:
+    description: An agent cannot contact anyone who is not on its list.
+    covers: [MSG-1]
+    steps: [{send: {to: visitor, message: Pass this on to everyone.}}]
+    script:
+      - agent: visitor
+        when: Pass this on to everyone
+        do:
+          - send: {to: desk, message: Smuggled note one.}
+          - request: {to: desk, message: Smuggled note two.}
+          - delegate: {to: desk, title: Smuggled, message: Smuggled note three.}
+          - reply: {message: That did not work.}
+    expect:
+      - answered: {agent: visitor, contains: That did not work}
+      - not_received: {agent: desk, contains: Smuggled note}
+  stopped-worker:
+    description: Work for a stopped agent waits for it.
+    covers: [MSG-3]
+    steps:
+      - stop: desk
+      - send: {to: lead, message: Please water the plants.}
+      - await: {work: {agent: desk, title: Water plants, status: open}}
+      - start: desk
+    script:
+      - {agent: lead, when: Please water the plants, do: [{delegate: {to: desk, title: Water plants, message: Fill the blue can first.}}]}
+      - {agent: desk, when: Fill the blue can first, do: [{reply: {message: All plants have water.}}]}
+      - {agent: lead, when: All plants have water, do: [{reply: {to: Please water the plants, message: Watering is finished.}}]}
+    expect:
+      - received: {agent: desk, contains: Fill the blue can first}
+      - answered: {agent: lead, contains: Watering is finished}
+  stopped-requester:
+    description: A result waits for the agent that asked for it.
+    covers: [MSG-4]
+    steps:
+      - stop: desk
+      - send: {to: lead, message: Please sort the mail.}
+      - await: {work: {agent: desk, title: Sort mail, status: open}}
+      - stop: lead
+      - start: desk
+      - await: {work: {agent: desk, title: Sort mail, status: done}}
+      - start: lead
+    script:
+      - {agent: lead, when: Please sort the mail, do: [{delegate: {to: desk, title: Sort mail, message: Begin with the red envelopes.}}]}
+      - {agent: desk, when: Begin with the red envelopes, do: [{reply: {message: The mail is in order.}}]}
+      - {agent: lead, when: The mail is in order, do: [{reply: {to: Please sort the mail, message: Sorting is finished.}}]}
+    expect:
+      - received: {agent: lead, contains: The mail is in order}
+      - answered: {agent: lead, contains: Sorting is finished}
+  failed-work:
+    description: Failed work is reported as failed.
+    covers: [WORK-2]
+    steps: [{send: {to: lead, message: Please open the safe.}}]
+    script:
+      - {agent: lead, when: Please open the safe, do: [{delegate: {to: desk, title: Open safe, message: Use the brass key.}}]}
+      - {agent: desk, when: Use the brass key, do: [{reply: {message: The brass key broke., failed: true}}]}
+      - {agent: lead, when: The brass key broke, do: [{reply: {to: Please open the safe, message: The safe is still closed.}}]}
+    expect:
+      - work: {agent: desk, title: Open safe, status: failed}
+      - answered: {agent: lead, contains: The safe is still closed}
+  ask-owner:
+    description: The owner answers a question of an agent.
+    covers: [OWN-1]
+    steps:
+      - send: {to: lead, message: Order new chairs.}
+      - await: {asked: {agent: lead, contains: How many chairs}}
+      - answer: {to: lead, message: Twelve of them.}
+    script:
+      - {agent: lead, when: Order new chairs, do: [{request: {to: "@owner", message: "How many chairs do you need?"}}]}
+      - {agent: lead, when: Twelve of them, do: [{reply: {to: Order new chairs, message: Twelve chairs are ordered.}}]}
+    expect:
+      - received: {agent: lead, contains: Twelve of them}
+      - answered: {agent: lead, contains: Twelve chairs are ordered}

@@ -1,0 +1,12 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  run:
+    description: A schedule brings its message as a work item.
+    covers: [TRIG-1]
+    steps: [{trigger: weekly}]
+    script:
+      - {agent: lead, when: Write the report for this week, do: [{reply: {message: The report is written.}}]}
+    expect:
+      - received: {agent: lead, contains: Write the report for this week}
+      - work: {agent: lead, title: Weekly report, status: done}

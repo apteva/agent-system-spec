@@ -1,0 +1,89 @@
+{
+  "$ref": "#/definitions/Runtime",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "enum": [
+            "agentteam/v1alpha1"
+          ],
+          "type": "string"
+        },
+        "extensions": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "features": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Support"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "Runtime"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "tested": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "name",
+        "tested",
+        "features"
+      ],
+      "type": "object"
+    },
+    "Support": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "enum": [
+            "exact",
+            "approximate",
+            "none"
+          ],
+          "type": "string"
+        },
+        "note": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "level"
+      ],
+      "type": "object"
+    }
+  }
+}

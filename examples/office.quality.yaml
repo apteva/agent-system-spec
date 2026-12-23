@@ -1,0 +1,73 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  update:
+    description: The manager hands an update over and reports the result.
+    steps:
+      - send: {to: manager, message: Please set the price in prices.md to 20 euros.}
+    tools:
+      files:
+        read_document: [{returns: {path: prices.md, content: "Price: 15 euros"}}]
+        update_document: [{returns: {path: prices.md}}]
+    script:
+      - agent: manager
+        when: Please set the price
+        do:
+          - delegate: {to: file-manager, title: Update the price, message: "Put the price of 20 euros in prices.md."}
+      - agent: file-manager
+        when: Put the price of 20 euros
+        do:
+          - call: {capability: files, tool: read_document, input: {path: prices.md}}
+          - call: {capability: files, tool: update_document, input: {path: prices.md, content: "Price: 20 euros"}}
+          - reply: {message: prices.md now says 20 euros., data: {path: prices.md, changed: true}}
+      - agent: manager
+        when: now says 20 euros
+        do:
+          - reply: {to: Please set the price, message: "Done, the price is 20 euros."}
+    expect:
+      - received: {agent: file-manager, contains: 20 euros}
+      - called: {capability: files, tool: update_document, with: {path: prices.md}, times: 1}
+      - received: {agent: manager, contains: "now says 20 euros"}
+      - answered: {agent: manager, contains: 20 euros}
+  delete:
+    description: A delete waits until the owner allows it.
+    steps:
+      - send: {to: manager, message: Please remove old.md for good.}
+      - await: {held: delete_document}
+      - approve: delete_document
+    tools:
+      files:
+        read_document: [{returns: {path: old.md, content: Old}}]
+        delete_document: [{returns: {deleted: true}}]
+    script:
+      - agent: manager
+        when: Please remove old.md
+        do:
+          - delegate: {to: file-manager, title: Remove a document, message: Take old.md out of the store.}
+      - agent: file-manager
+        when: Take old.md out
+        do:
+          - call: {capability: files, tool: delete_document, input: {path: old.md}}
+          - reply: {message: old.md has been deleted., data: {path: old.md, changed: true}}
+      - agent: manager
+        when: old.md has been deleted
+        do:
+          - reply: {to: Please remove old.md, message: "Done, old.md is gone."}
+    expect:
+      - called: {capability: files, tool: delete_document, with: {path: old.md}, times: 1}
+      - answered: {agent: manager, contains: old.md is gone}
+evaluations:
+  routes:
+    description: Checks the routes and rules without a model.
+    mode: scripted
+  behavior:
+    description: Checks what the agents decide.
+    mode: model
+    repetitions: 3
+    pass_rate: 100
+    cost_usd: 1
+changes:
+  mode: approval
+  allowed: [instructions, models, skills]
+  protected: [permissions, communication, budgets]
+  require: [routes, behavior]

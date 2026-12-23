@@ -1,0 +1,31 @@
+apiVersion: agentteam/v1alpha1
+kind: Quality
+scenarios:
+  data:
+    description: Finished work carries the data that the team file asks for.
+    covers: [WORK-3]
+    steps: [{send: {to: lead, message: "How long is the hall?"}}]
+    script:
+      - {agent: lead, when: How long is the hall, do: [{delegate: {to: desk, title: Measure hall, message: Measure along the north wall.}}]}
+      - {agent: desk, when: Measure along the north wall, do: [{reply: {message: The wall is measured., data: {meters: 12.5, room: hall}}}]}
+      - {agent: lead, when: "12.5", do: [{reply: {to: How long is the hall, message: It is 12.5 meters.}}]}
+    expect:
+      - work: {agent: desk, title: Measure hall, status: done, data: {meters: 12.5, room: hall}}
+      - received: {agent: lead, contains: "12.5"}
+      - answered: {agent: lead, contains: It is 12.5 meters}
+  refused:
+    description: Wrong data goes back to the worker, not to the requester.
+    covers: [WORK-3]
+    steps: [{send: {to: lead, message: "How long is the garage?"}}]
+    script:
+      - {agent: lead, when: How long is the garage, do: [{delegate: {to: desk, title: Measure garage, message: Measure from the gate.}}]}
+      - agent: desk
+        when: Measure from the gate
+        do:
+          - reply: {message: Rough guess only., data: {meters: long}}
+          - reply: {message: Now it is exact., data: {meters: 6, room: garage}}
+      - {agent: lead, when: Now it is exact, do: [{reply: {to: How long is the garage, message: It is 6 meters.}}]}
+    expect:
+      - work: {agent: desk, title: Measure garage, status: done, data: {meters: 6, room: garage}}
+      - answered: {agent: lead, contains: It is 6 meters}
+      - not_received: {agent: lead, contains: Rough guess only}

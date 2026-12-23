@@ -1,0 +1,146 @@
+# Agent team format
+
+`agentteam/v1alpha1`. The name is a working title.
+
+A **team file** describes agents that work together over time: who they are, whom they may contact, what they may use and what starts them. The same file runs on any runtime that supports what it uses.
+
+MUST, SHOULD and MAY have the meaning of [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+## 1. Documents
+
+| Kind | What it holds | Who writes it |
+|---|---|---|
+| `Team` | Agents and how they work together. The same everywhere. | The author |
+| `Local` | Models, connections and parameter values of one installation. | The person who installs it |
+| `Quality` | Test situations, evaluations and how the team may change. Agents never see it. | The author |
+| `Runtime` | What one runtime supports. | The runtime |
+
+A document is one YAML 1.2 or JSON document of up to 2 MiB. A reader MUST reject unknown fields, repeated keys, aliases, anchors, tags and values of the wrong type. Names have 1 to 64 lowercase letters, digits, `-` and `_`, and start with a letter.
+
+No document holds secrets. A `Local` file names the environment variables that do.
+
+## 2. Team
+
+Only `apiVersion`, `kind`, `name` and `agents` are required. This is a complete team:
+
+```yaml
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Assistant
+agents:
+  assistant:
+    instructions: Answer questions about the project.
+```
+
+**Core**
+
+- `agents`: each has `instructions` or a `template`. Optional: `name`, `description` (for other agents), `model`, `effort` and `skills`.
+- `communication` lists whom an agent may `send` to, `request` an answer from or `delegate` work to.
+- `capabilities` name what the team needs from outside, with its tools. An agent gets a capability by listing it.
+- `entry` is the agent that people talk to by default.
+
+**Optional parts**
+
+- `permissions` on an agent: `default` and lists for `allow`, `ask` and `deny`, per capability.
+- `result` on an agent: a schema for the data of its finished work.
+- `triggers`: a `schedule` or an `event`, with the message to send. With a `title`, each run is a work item.
+- `budget` on an agent or the team: `cost_usd`, `tokens` or both, per `day` or `month` in UTC.
+- `templates`: behavior that several agents share. A template never grants access. Values of the agent win.
+- `creation` on an agent, with `limits` for the team: which agents it may add.
+- `skills`: folders in the [Agent Skills](https://agentskills.io) format, next to the team file or at an HTTPS address.
+- `parameters`: values that differ per installation. Text refers to them as `{{name}}`. Write `\{{` for plain text. A value is filled in once and is never read as a placeholder. Do not use parameters for secrets.
+- `id`, `version` ([SemVer](https://semver.org)), `description`, `authors` and `license` identify a published team.
+
+**Tool contracts.** A capability lists each tool with `description`, `input`, `output` and `read_only`. An agent gets exactly the listed tools, whatever else the connected server offers. A capability without `tools` gives access to everything that is connected, and nothing can be checked beforehand.
+
+**Schemas** use this part of JSON Schema: `type`, `description`, `enum`, `properties`, `required`, `additionalProperties` (true or false), `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`. Each schema has exactly one `type`.
+
+**Extensions** hold settings of one runtime under its reverse domain name, such as `ai.apteva`. A tool that reads and writes documents MUST keep extensions that it does not know. A runtime MAY ignore them, unless `required_extensions` lists the name. Then it MUST refuse the team if it does not understand the extension.
+
+## 3. Behavior
+
+A runtime that claims a feature as `exact` MUST follow its rules.
+
+### Messages
+
+- **MSG-1** An agent can contact only the agents on its `send`, `request` and `delegate` lists. A refused message reaches nobody, and the sender is told. Every agent may `send` and `request` to `@owner`.
+- **MSG-2** An answer needs no permission. Only the agent that received a request or delegation can answer it.
+- **MSG-3** A message to a stopped agent waits and is delivered once the agent runs again.
+- **MSG-4** An answer counts as soon as it is written. If the requester is stopped, it gets the answer once it runs again. An answer is never dropped for being late.
+- **MSG-5** A runtime may deliver a message again after a crash, but an agent MUST NOT act on the same message twice. Messages between the same two agents arrive in order.
+- **MSG-6** If a message can never be delivered, for example because the agent was removed, the sender is told.
+- **MSG-7** Agents that keep sending each other messages MUST be stopped at some point, and the owner is asked whether to go on.
+
+### Work
+
+- **WORK-1** A delegation creates one work item that belongs to its recipient. Its status is `open`, `working`, `waiting`, `done`, `failed` or `cancelled`. The answer closes it.
+- **WORK-2** Failed work is reported as failed, never as done.
+- **WORK-3** If the agent has a `result` schema, finished work carries data that fits it. Other data is refused, the agent is told why, and the requester does not see it.
+- **WORK-4** Whoever delegated work can cancel it. Work that is cancelled before its delivery is never delivered.
+
+### Tools
+
+- **TOOL-1** An agent can use only the listed tools of its own capabilities. Names that the local file changes work the same.
+- **TOOL-2** `deny` wins over `ask`, and `ask` wins over `allow`. A denied call never runs. Without permissions, all listed tools are allowed.
+- **TOOL-3** `ask` holds one exact call until the owner decides. After approval it runs once with the same input. As a `default`, `ask` lets `read_only` tools through.
+- **TOOL-4** A refused call never runs. A call without a decision keeps waiting or is refused. It never runs.
+- **TOOL-5** The error of a tool reaches the agent. The runtime does not repeat the call by itself unless the tool is `read_only`.
+
+### Owner
+
+- **OWN-1** A question to `@owner` stays open until it is answered. The answer reaches the agent that asked.
+- **OWN-2** No agent can answer or approve as the owner.
+
+### Triggers
+
+- **TRIG-1** A schedule sends its message at its local time, also across clock changes. A day that a month does not have means its last day.
+- **TRIG-2** With a `title`, a time is skipped while the work item of an earlier time is still open.
+- **TRIG-3** Times that passed while the runtime was off count once.
+- **TRIG-4** An event trigger reacts only to the listed names and `match` values.
+
+### Budgets
+
+- **BUD-1** Once a budget is used up, new work waits and the owner is asked. A running call is not interrupted.
+- **BUD-2** If a runtime cannot measure the cost of a model, it MUST NOT treat it as zero for `cost_usd`.
+
+### Changes
+
+- **CHG-1** The `Quality` file of the running team decides about its successor. A change to the `Quality` file itself always needs the owner.
+
+Not tested yet: MSG-5, MSG-6, MSG-7, WORK-4, OWN-2, TRIG-2, TRIG-3, TRIG-4, BUD-2, CHG-1
+
+## 4. Runtime support
+
+A `Runtime` document gives each feature a level: `exact`, `approximate` with a note, or `none`. A feature that is missing counts as `none`.
+
+| Feature | Meaning |
+|---|---|
+| `send`, `request`, `delegate` | The three kinds of messages |
+| `contact_rules` | MSG-1, also for refused messages |
+| `offline_delivery` | MSG-3 and MSG-4 |
+| `owner_messages` | Agents can tell and ask the owner |
+| `loop_limit` | MSG-7 |
+| `tools`, `tool_deny`, `tool_ask` | TOOL-1, TOOL-2, TOOL-3 and TOOL-4 |
+| `work_status`, `results` | WORK-1 and WORK-2, WORK-3 |
+| `schedules`, `events` | Triggers |
+| `budget_tokens`, `budget_cost` | Budgets |
+| `models`, `effort`, `skills`, `creation` | The fields with these names |
+
+Before it deploys a team, a runtime MUST compare what the team uses with what it supports:
+
+1. A feature with `none` stops the deployment.
+2. A **safeguard** with `approximate` stops it too, unless the `Local` file lists the feature under `accept`. Safeguards are `contact_rules`, `tool_deny`, `tool_ask`, `budget_tokens`, `budget_cost` and `loop_limit`.
+3. Any other difference is shown to the person who installs the team.
+
+## 5. Tests
+
+A scenario in a `Quality` file has `steps` that happen to the team, `tools` that give made-up answers and `expect`, what must be true. With a `script`, fixed decisions replace the model, so the runtime itself is tested. Without it, the agents decide.
+
+The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called. A runtime may claim `exact` only if the cases for that feature pass.
+
+## 6. Versions
+
+- While the version contains `alpha`, anything may change. Each change is listed in the release notes.
+- `v1` stays readable: later `v1` readers accept every earlier `v1` document. New optional fields may be added.
+- A field is removed only in a new major version, at least one year after it was marked as deprecated.
+- A reader refuses a version that it does not know. It never guesses.

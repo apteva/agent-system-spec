@@ -1,0 +1,57 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Office
+id: org.example.office
+version: 1.0.0
+description: A manager who hands document work to a file manager.
+parameters:
+  company: {type: string, description: The company the team works for}
+entry: manager
+agents:
+  manager:
+    name: Manager
+    description: Plans the work and answers the owner.
+    instructions: You run the office of {{company}}. Hand every document request to the file manager and report the result.
+    communication:
+      delegate: [file-manager]
+  file-manager:
+    name: File Manager
+    description: Reads, writes and deletes documents.
+    instructions: You keep the documents of {{company}} in order. Check a document before you change it.
+    capabilities: [files]
+    permissions:
+      files:
+        ask: [delete_document]
+    result:
+      type: object
+      properties:
+        path: {type: string, description: The document that was handled}
+        changed: {type: boolean}
+      required: [path, changed]
+capabilities:
+  files:
+    description: The shared document store.
+    tools:
+      read_document:
+        description: Read one document.
+        read_only: true
+        input:
+          type: object
+          properties: {path: {type: string}}
+          required: [path]
+      update_document:
+        description: Create or replace one document.
+        input:
+          type: object
+          properties: {path: {type: string}, content: {type: string}}
+          required: [path, content]
+        output:
+          type: object
+          properties: {path: {type: string}}
+          required: [path]
+      delete_document:
+        description: Delete one document for good.
+        input:
+          type: object
+          properties: {path: {type: string}}
+          required: [path]

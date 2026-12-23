@@ -1,0 +1,12 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Messages
+entry: lead
+agents:
+  lead:
+    instructions: You lead the team.
+    communication: {send: [desk], request: [desk], delegate: [desk]}
+  desk:
+    instructions: You do the work.
+  visitor:
+    instructions: You only talk to the owner.

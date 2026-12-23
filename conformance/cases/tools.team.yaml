@@ -1,0 +1,19 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Tools
+entry: clerk
+agents:
+  clerk:
+    instructions: You keep the register.
+    capabilities: [register]
+    permissions:
+      register: {default: ask, allow: [add_entry], deny: [drop_all]}
+  guest:
+    instructions: You have no tools.
+capabilities:
+  register:
+    tools:
+      find_entry: {description: Find one entry, read_only: true, input: {type: object, properties: {id: {type: integer}}, required: [id]}}
+      add_entry: {description: Add one entry, input: {type: object, properties: {name: {type: string}}, required: [name]}}
+      remove_entry: {description: Remove one entry, input: {type: object, properties: {id: {type: integer}}, required: [id]}}
+      drop_all: {description: Remove everything}

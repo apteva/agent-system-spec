@@ -1,0 +1,183 @@
+{
+  "$ref": "#/definitions/Local",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "mcp": {
+          "$ref": "#/definitions/MCP"
+        },
+        "native": {
+          "type": "object"
+        },
+        "tools": {
+          "additionalProperties": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Local": {
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "apiVersion": {
+          "enum": [
+            "agentteam/v1alpha1"
+          ],
+          "type": "string"
+        },
+        "capabilities": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Binding"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "extensions": {
+          "additionalProperties": {
+            "type": "object"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "Local"
+          ],
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Model"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "parameters": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "MCP": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "command": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "env": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "token_env": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "url": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Model": {
+      "additionalProperties": false,
+      "properties": {
+        "key_env": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "model": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "provider": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "url": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    }
+  }
+}

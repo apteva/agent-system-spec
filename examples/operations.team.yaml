@@ -1,0 +1,56 @@
+# Uses every optional part.
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Customer desk
+id: org.example.desk
+version: 0.3.0
+authors: [{name: Example Ltd, url: "https://example.org"}]
+license: CC0-1.0
+parameters:
+  language: {type: string, default: English, options: [English, French]}
+  daily_hour: {type: string, default: "nine o'clock"}
+entry: lead
+agents:
+  lead:
+    instructions: Plan the day and answer in {{language}}.
+    model: strong
+    effort: high
+    communication: {send: [desk], request: [desk], delegate: [desk]}
+    creation: {templates: [clerk], max: 2}
+  desk:
+    template: clerk
+    capabilities: [crm]
+    permissions:
+      crm: {default: ask, deny: [export_customers]}
+    budget: {tokens: 200000, period: day}
+    extensions:
+      ai.apteva: {mode: cautious}
+templates:
+  clerk:
+    instructions: Keep the customer list in order. Write \{{name}} where a name is missing.
+    skills: [tidy]
+    result:
+      type: object
+      properties: {customers: {type: integer, minimum: 0}}
+skills:
+  tidy: {source: ./skills/tidy, description: How to clean a list}
+capabilities:
+  crm:
+    tools:
+      find_customer: {read_only: true}
+      delete_customer: {description: Delete one customer}
+      export_customers: {}
+    events:
+      customer.created: {payload: {type: object, properties: {id: {type: integer}, vip: {type: boolean}}, required: [id]}}
+triggers:
+  new_customer:
+    agent: desk
+    event: {capability: crm, names: [customer.created], match: {vip: true}}
+    message: Greet the new customer.
+  weekly:
+    agent: lead
+    schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}
+    title: Weekly report
+    message: Summarize the week in {{language}}.
+budget: {cost_usd: 50, period: month}
+limits: {agents: 5, depth: 1}

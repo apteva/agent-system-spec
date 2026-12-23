@@ -1,7 +1,6 @@
-package agentsystem
+package agentteam
 
 import (
-	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -36,51 +35,5 @@ func TestScheduleNext(t *testing.T) {
 		if got := c.s.Next(now).Format(time.RFC3339); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
-	}
-}
-
-func TestScheduleTriggers(t *testing.T) {
-	doc := strings.Replace(workTeam, "triggers:\n", `triggers:
-  weekly: {agent: lead, title: Weekly report, message: Prepare the report., schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}}
-`, 1)
-	s, err := Parse([]byte(doc))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := s.Triggers["weekly"].Schedule.String(); got != "every monday at 09:00 Europe/Paris" {
-		t.Fatal(got)
-	}
-	for _, x := range [][2]string{
-		{"every: week", "every: year"}, {"every: week, on: [monday]", "every: week"}, {"every: week", "every: day"}, {"[monday]", "[monday, monday]"}, {"[monday]", "[someday]"},
-		{`"09:00"`, `"9:00"`}, {`"09:00"`, `"25:00"`}, {"Europe/Paris", "Mars/Base"}, {"Europe/Paris", "Local"}, {"every: week, on: [monday]", "every: month, day: 32"},
-		{"message: Prepare the report., ", ""}, {"message: Prepare", "capability: crm, message: Prepare"}, {"message: Prepare", "events: [x], message: Prepare"},
-		{"customer: {agent: desk,", "customer: {agent: desk, message: Hi,"}, {"customer: {agent: desk,", "customer: {agent: desk, title: Hi,"},
-	} {
-		if changed := strings.Replace(doc, x[0], x[1], 1); changed == doc {
-			t.Error("nothing replaced", x)
-		} else if _, err := Parse([]byte(changed)); err == nil {
-			t.Error("accepted", x)
-		}
-	}
-	c := Scenario{Input: ScenarioInput{Kind: "schedule", Topic: "weekly", Agent: "lead"}, Script: []ScriptStep{{Agent: "lead", Action: "send", To: Owner, Message: "Ready"}},
-		Expect: []Expectation{{ResponseReceived: &Pair{From: "lead", To: Scheduler}}, {MessageSent: &Pair{From: "lead", To: Owner}}}}
-	if err := s.ValidateScenario(c); err != nil {
-		t.Fatal(err)
-	}
-	for name, change := range map[string]func(*ScenarioInput){
-		"agent":   func(in *ScenarioInput) { in.Agent = "desk" },
-		"message": func(in *ScenarioInput) { in.Message = "Other text" },
-		"event":   func(in *ScenarioInput) { in.Agent, in.Topic = "desk", "customer" },
-	} {
-		bad := c
-		change(&bad.Input)
-		if s.ValidateScenario(bad) == nil {
-			t.Error("accepted", name)
-		}
-	}
-	// A fixture can still name a schedule that belongs to an app.
-	c.Input = ScenarioInput{Kind: "schedule", Topic: "app-job", Agent: "lead", Message: "Run"}
-	if err := s.ValidateScenario(c); err != nil {
-		t.Fatal(err)
 	}
 }

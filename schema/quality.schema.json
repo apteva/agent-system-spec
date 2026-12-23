@@ -1,0 +1,686 @@
+{
+  "$ref": "#/definitions/Quality",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Action": {
+      "additionalProperties": false,
+      "properties": {
+        "call": {
+          "$ref": "#/definitions/Call"
+        },
+        "delegate": {
+          "$ref": "#/definitions/Outgoing"
+        },
+        "reply": {
+          "$ref": "#/definitions/Reply"
+        },
+        "request": {
+          "$ref": "#/definitions/Outgoing"
+        },
+        "send": {
+          "$ref": "#/definitions/Outgoing"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Answer": {
+      "additionalProperties": false,
+      "properties": {
+        "fails": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "returns": {},
+        "times": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "when": {
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Call": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "input": {
+          "type": "object"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "Changes": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "items": {
+            "enum": [
+              "agents",
+              "instructions",
+              "models",
+              "skills",
+              "communication",
+              "capabilities",
+              "permissions",
+              "templates",
+              "triggers",
+              "budgets",
+              "creation",
+              "parameters",
+              "extensions",
+              "metadata"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "approval",
+            "automatic"
+          ],
+          "type": "string"
+        },
+        "protected": {
+          "items": {
+            "enum": [
+              "agents",
+              "instructions",
+              "models",
+              "skills",
+              "communication",
+              "capabilities",
+              "permissions",
+              "templates",
+              "triggers",
+              "budgets",
+              "creation",
+              "parameters",
+              "extensions",
+              "metadata"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "require": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "Check": {
+      "additionalProperties": false,
+      "properties": {
+        "answered": {
+          "$ref": "#/definitions/Text"
+        },
+        "asked": {
+          "$ref": "#/definitions/Text"
+        },
+        "called": {
+          "$ref": "#/definitions/ToolCheck"
+        },
+        "held": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "not_called": {
+          "$ref": "#/definitions/ToolCheck"
+        },
+        "not_received": {
+          "$ref": "#/definitions/Text"
+        },
+        "received": {
+          "$ref": "#/definitions/Text"
+        },
+        "work": {
+          "$ref": "#/definitions/WorkCheck"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Evaluation": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_usd": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "every": {
+          "enum": [
+            "hour",
+            "day",
+            "week"
+          ],
+          "type": "string"
+        },
+        "judge": {
+          "$ref": "#/definitions/Judge"
+        },
+        "mode": {
+          "enum": [
+            "scripted",
+            "model"
+          ],
+          "type": "string"
+        },
+        "pass_rate": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repetitions": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scenarios": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "Judge": {
+      "additionalProperties": false,
+      "properties": {
+        "minimum_score": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "rubric": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric",
+        "minimum_score"
+      ],
+      "type": "object"
+    },
+    "Line": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "do": {
+          "items": {
+            "$ref": "#/definitions/Action"
+          },
+          "type": "array"
+        },
+        "when": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "when",
+        "do"
+      ],
+      "type": "object"
+    },
+    "Message": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "to": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "to",
+        "message"
+      ],
+      "type": "object"
+    },
+    "NewEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "name": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "capability",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Outgoing": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "title": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "to": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "to",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Quality": {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "enum": [
+            "agentteam/v1alpha1"
+          ],
+          "type": "string"
+        },
+        "changes": {
+          "$ref": "#/definitions/Changes"
+        },
+        "evaluations": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Evaluation"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "extensions": {
+          "additionalProperties": {
+            "type": "object"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "Quality"
+          ],
+          "type": "string"
+        },
+        "scenarios": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Scenario"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "scenarios"
+      ],
+      "type": "object"
+    },
+    "Reply": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "failed": {
+          "type": "boolean"
+        },
+        "message": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "to": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "properties": {
+        "covers": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "expect": {
+          "items": {
+            "$ref": "#/definitions/Check"
+          },
+          "type": "array"
+        },
+        "script": {
+          "items": {
+            "$ref": "#/definitions/Line"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/definitions/Step"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/definitions/Answer"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
+            "type": "object"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "within": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "steps",
+        "expect"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/definitions/Message"
+        },
+        "approve": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "await": {
+          "$ref": "#/definitions/Check"
+        },
+        "event": {
+          "$ref": "#/definitions/NewEvent"
+        },
+        "reject": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "send": {
+          "$ref": "#/definitions/Message"
+        },
+        "start": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "stop": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "trigger": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "Text": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "contains": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "contains"
+      ],
+      "type": "object"
+    },
+    "ToolCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "times": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "with": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "capability",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "WorkCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "data": {
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "working",
+            "waiting",
+            "done",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "status"
+      ],
+      "type": "object"
+    }
+  }
+}

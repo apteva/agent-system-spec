@@ -1,4 +1,4 @@
-package agentsystem
+package agentteam
 
 import (
 	"errors"
@@ -7,9 +7,6 @@ import (
 	"strings"
 	"time"
 )
-
-// Scheduler is the sender of the message of a time trigger.
-const Scheduler = "@schedule"
 
 // Weekdays in the order that people list them.
 var Weekdays = []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
@@ -119,24 +116,4 @@ func (s Schedule) String() string {
 		text = "every day at " + s.At
 	}
 	return text + " " + zone
-}
-
-// ScheduleStatus is the live state of a time trigger.
-type ScheduleStatus struct {
-	Trigger string `json:"trigger"`
-	Agent   string `json:"agent"`
-	Paused  bool   `json:"paused,omitempty"`
-	NextAt  string `json:"next_at,omitempty"`
-	LastAt  string `json:"last_at,omitempty"`
-	// SkippedAt is the last time that was left out, because the work of the
-	// time before was still open.
-	SkippedAt string `json:"skipped_at,omitempty"`
-}
-type Schedules struct {
-	Schedules []ScheduleStatus `json:"schedules"`
-}
-
-// RunTrigger sends the message of one time trigger now. Its times do not change.
-type RunTrigger struct {
-	Trigger string `json:"trigger"`
 }

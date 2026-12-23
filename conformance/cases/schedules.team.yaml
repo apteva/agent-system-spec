@@ -1,0 +1,11 @@
+apiVersion: agentteam/v1alpha1
+kind: Team
+name: Schedules
+agents:
+  lead: {instructions: You write reports.}
+triggers:
+  weekly:
+    agent: lead
+    schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}
+    title: Weekly report
+    message: Write the report for this week.

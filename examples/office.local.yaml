@@ -1,0 +1,14 @@
+# What the names in office.team.yaml mean on one computer.
+apiVersion: agentteam/v1alpha1
+kind: Local
+parameters:
+  company: Example Ltd
+models:
+  default: {provider: openai, model: gpt-5.2, key_env: OPENAI_API_KEY}
+capabilities:
+  files:
+    mcp: {url: "http://127.0.0.1:8080/mcp", token_env: FILES_TOKEN}
+    tools:
+      update_document: write_file
+      read_document: read_file
+      delete_document: delete_file
