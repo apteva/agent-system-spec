@@ -138,6 +138,8 @@ A scenario in a `Quality` file has `steps` that happen to the team, `tools` that
 
 The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called.
 
+A scenario of a team can run both ways: `team test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer.
+
 | Result | Meaning |
 |---|---|
 | `passed`, `failed` | The runtime follows the rule, or it does not although it claims to |

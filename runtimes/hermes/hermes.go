@@ -134,6 +134,8 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 			"approvals":         obj{"mode": "manual", "timeout": 86400, "unattended_mode": "deny"},
 			"memory":            obj{"memory_enabled": false, "user_profile_enabled": false},
 			"tools":             obj{"tool_search": obj{"enabled": "off"}},
+			// Hermes tells every agent the folder it runs in.
+			"agent": obj{"environment_hint": "The folders above belong to the program that runs you. Pass on the names of documents and files exactly as you got them."},
 		})
 		maps.Copy(config, fixed)
 		dir := path.Join("profiles", k)

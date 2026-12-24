@@ -63,9 +63,11 @@ type NewEvent struct {
 
 // Answer is what a tool returns. The first one that fits the input is used.
 type Answer struct {
-	When    map[string]any `json:"when,omitempty" yaml:"when,omitempty"`
-	Returns any            `json:"returns,omitempty" yaml:"returns,omitempty"`
-	Fails   string         `json:"fails,omitempty" yaml:"fails,omitempty"`
+	When map[string]any `json:"when,omitempty" yaml:"when,omitempty"`
+	// After names a tool of the same capability that must have worked before.
+	After   string `json:"after,omitempty" yaml:"after,omitempty"`
+	Returns any    `json:"returns,omitempty" yaml:"returns,omitempty"`
+	Fails   string `json:"fails,omitempty" yaml:"fails,omitempty"`
 	// Times limits how often it is used. Zero means always.
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
 }
@@ -128,6 +130,8 @@ type ToolCheck struct {
 	Capability string         `json:"capability" yaml:"capability"`
 	Tool       string         `json:"tool" yaml:"tool"`
 	With       map[string]any `json:"with,omitempty" yaml:"with,omitempty"`
+	// Contains is text anywhere in the input, for values that a model words.
+	Contains string `json:"contains,omitempty" yaml:"contains,omitempty"`
 	// Times is the exact number of calls. Zero means at least one.
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
 }
@@ -301,6 +305,11 @@ func (t Team) checkScenario(s Scenario) error {
 			for _, x := range answers {
 				if (x.Returns == nil) == (x.Fails == "") {
 					return fmt.Errorf("tools.%s.%s: set either returns or fails", capability, name)
+				}
+				if x.After != "" {
+					if err := tool(capability, x.After); err != nil {
+						return fmt.Errorf("tools.%s.%s: after: %w", capability, name, err)
+					}
 				}
 				if x.Returns != nil {
 					if err := t.Capabilities[capability].Tools[name].Output.Accepts(x.Returns); err != nil {

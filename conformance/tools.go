@@ -38,12 +38,16 @@ func (s *tools) call(capability, name string, input map[string]any) (any, string
 	s.calls = append(s.calls, toolCall{capability, tool, input})
 	for i, a := range s.answers[capability][tool] {
 		k := fmt.Sprint(capability, "/", tool, "/", i)
-		if !includes(input, a.When) || a.Times > 0 && s.used[k] >= a.Times {
+		if !includes(input, a.When) || a.Times > 0 && s.used[k] >= a.Times || a.After != "" && s.used[capability+"/"+a.After] == 0 {
 			continue
 		}
 		s.used[k]++
+		if a.Fails == "" {
+			s.used[capability+"/"+tool]++
+		}
 		return a.Returns, a.Fails
 	}
+	s.used[capability+"/"+tool]++
 	return map[string]any{"ok": true}, ""
 }
 
@@ -135,7 +139,8 @@ func (s *tools) count(c team.ToolCheck) int {
 	defer s.mu.Unlock()
 	n := 0
 	for _, x := range s.calls {
-		if x.Capability == c.Capability && x.Tool == c.Tool && includes(x.Input, c.With) {
+		input, _ := json.Marshal(x.Input)
+		if x.Capability == c.Capability && x.Tool == c.Tool && includes(x.Input, c.With) && strings.Contains(unescape(string(input)), c.Contains) {
 			n++
 		}
 	}

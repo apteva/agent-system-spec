@@ -3,6 +3,8 @@ package conformance
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -16,6 +18,9 @@ import (
 type model struct {
 	native func(string, team.Action, Prompt) (Native, error)
 	script []team.Line
+	real   *Real // Decides instead of the script.
+	// session is different for every run.
+	session string
 
 	mu       sync.Mutex
 	fired    map[int]bool
@@ -24,6 +29,7 @@ type model struct {
 	offered  map[string][]string // Tool names by agent.
 	log      strings.Builder
 	calls    int
+	tokens   int // Used by a real model.
 }
 type queue struct {
 	agent, cause string
@@ -42,7 +48,12 @@ type chatRequest struct {
 		Role    string
 		Content any
 	}
-	Tools []struct{ Function struct{ Name string } }
+	Tools []struct {
+		Function struct {
+			Name       string
+			Parameters struct{ Properties map[string]any }
+		}
+	}
 }
 
 func plain(content any) string {
@@ -75,8 +86,13 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in chatRequest
-	if !strings.HasSuffix(r.URL.Path, "/chat/completions") || json.NewDecoder(r.Body).Decode(&in) != nil {
+	raw, _ := io.ReadAll(r.Body)
+	if !strings.HasSuffix(r.URL.Path, "/chat/completions") || json.Unmarshal(raw, &in) != nil {
 		http.Error(w, `{"error":{"message":"only chat completions"}}`, http.StatusNotFound)
+		return
+	}
+	if m.real != nil {
+		m.forward(w, r, raw, in)
 		return
 	}
 	next := m.decide(in)
@@ -122,12 +138,9 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-// decide picks the next scripted action for the agent that is asking.
-func (m *model) decide(in chatRequest) Native {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	agent := ""
-	p := Prompt{}
+// observe records what an agent sees and which tools it has. Without an agent
+// or tools, the call is a title, a summary or another helper call.
+func (m *model) observe(in chatRequest) (agent string, p Prompt) {
 	for _, x := range in.Messages {
 		text := unescape(plain(x.Content))
 		if k := marker.FindStringSubmatch(text); k != nil && agent == "" {
@@ -141,9 +154,8 @@ func (m *model) decide(in chatRequest) Native {
 		p.Tools = append(p.Tools, x.Function.Name)
 	}
 	if agent == "" || len(p.Tools) == 0 {
-		// A title, a summary or another helper call.
 		m.note("a call without a script: agent %q, %d messages, %d tools", agent, len(in.Messages), len(p.Tools))
-		return Native{Text: "Done."}
+		return "", p
 	}
 	for _, text := range p.Messages {
 		if !slices.Contains(m.received[agent], text) {
@@ -151,10 +163,22 @@ func (m *model) decide(in chatRequest) Native {
 			m.note("%s saw: %.700s", agent, text)
 		}
 	}
-	for _, name := range p.Tools {
+	for i, name := range p.Tools {
 		if !slices.Contains(m.offered[agent], name) {
 			m.offered[agent] = append(m.offered[agent], name)
+			m.note("%s has: %s(%s)", agent, name, strings.Join(slices.Sorted(maps.Keys(in.Tools[i].Function.Parameters.Properties)), ", "))
 		}
+	}
+	return agent, p
+}
+
+// decide picks the next scripted action for the agent that is asking.
+func (m *model) decide(in chatRequest) Native {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	agent, p := m.observe(in)
+	if agent == "" {
+		return Native{Text: "Done."}
 	}
 	sees := func(text string) bool {
 		return slices.ContainsFunc(p.Messages, func(s string) bool { return strings.Contains(s, text) })

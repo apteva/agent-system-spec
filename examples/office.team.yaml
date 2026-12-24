@@ -11,7 +11,7 @@ agents:
   manager:
     name: Manager
     description: Plans the work and answers the owner.
-    instructions: You run the office of {{company}}. Hand every document request to the file manager and report the result.
+    instructions: You run the office of {{company}}. Hand every document request to the file manager. When the work is done, report the result with its receipt number.
     communication:
       delegate: [file-manager]
   file-manager:
@@ -27,6 +27,7 @@ agents:
       properties:
         path: {type: string, description: The document that was handled}
         changed: {type: boolean}
+        receipt: {type: string, description: The receipt number of the change}
       required: [path, changed]
 capabilities:
   files:
@@ -47,7 +48,7 @@ capabilities:
           required: [path, content]
         output:
           type: object
-          properties: {path: {type: string}}
+          properties: {path: {type: string}, receipt: {type: string}}
           required: [path]
       delete_document:
         description: Delete one document for good.

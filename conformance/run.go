@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
 	"errors"
 	"fmt"
@@ -102,6 +103,8 @@ type Options struct {
 	Slow float64
 	// Dir keeps the files of the run. Without it they are deleted.
 	Dir string
+	// Real decides instead of the scripts. The checks stay the same.
+	Real *Real
 }
 
 // Run tests one case on one runtime.
@@ -132,7 +135,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		}
 		defer os.RemoveAll(dir)
 	}
-	m := &model{native: d.Native, script: c.Scenario.Script, fired: map[int]bool{}, received: map[string][]string{}, offered: map[string][]string{}}
+	m := &model{native: d.Native, script: c.Scenario.Script, real: o.Real, session: rand.Text(), fired: map[int]bool{}, received: map[string][]string{}, offered: map[string][]string{}}
 	s := &tools{team: c.Team, answers: c.Scenario.Tools, used: map[string]int{}}
 	modelURL, stopModel, err := serve(m)
 	if err != nil {
@@ -177,6 +180,9 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}
 	defer func() {
 		m.mu.Lock()
+		if m.real != nil {
+			m.note("%d calls and %d tokens of %s", m.calls, m.tokens, m.real.Name)
+		}
 		res.Log = m.log.String()
 		m.mu.Unlock()
 	}()

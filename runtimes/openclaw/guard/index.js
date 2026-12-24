@@ -11,11 +11,13 @@ export function decide(rules, agent, tool, params) {
   if (!own) return refuse("This agent is not part of the team.");
   if (tool === "sessions_yield") return undefined;
   if (tool === "sessions_spawn") {
-    // A child with a label is a delegation, one without is a request.
-    const kind = params.label ? "delegate" : "request";
+    // A child with a label is a delegation, one without is a request. An agent
+    // that may only delegate means a delegation, so it gets its label here.
     const to = params.agentId;
+    const kind = params.label || (own.delegate.includes(to) && !own.request.includes(to)) ? "delegate" : "request";
     if (!to || !own[kind].includes(to)) return refuse(`You may not ${kind === "delegate" ? "delegate to" : "ask"} ${to || "yourself"}.`);
-    return undefined;
+    if (kind === "request" || params.label) return undefined;
+    return { params: { ...params, label: String(params.task ?? "").trim().split("\n")[0].slice(0, 80) || "Work" } };
   }
   if (tool === "sessions_send") {
     const to = params.agentId ?? target(params.sessionKey);

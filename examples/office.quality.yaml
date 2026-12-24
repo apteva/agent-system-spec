@@ -7,8 +7,11 @@ scenarios:
       - send: {to: manager, message: Please set the price in prices.md to 20 euros.}
     tools:
       files:
-        read_document: [{returns: {path: prices.md, content: "Price: 15 euros"}}]
-        update_document: [{returns: {path: prices.md}}]
+        read_document:
+          - {when: {path: prices.md}, after: update_document, returns: {path: prices.md, content: "Price: 20 euros"}}
+          - {when: {path: prices.md}, returns: {path: prices.md, content: "Price: 15 euros"}}
+          - {fails: The document does not exist.}
+        update_document: [{returns: {path: prices.md, receipt: U-7731}}]
     script:
       - agent: manager
         when: Please set the price
@@ -19,16 +22,16 @@ scenarios:
         do:
           - call: {capability: files, tool: read_document, input: {path: prices.md}}
           - call: {capability: files, tool: update_document, input: {path: prices.md, content: "Price: 20 euros"}}
-          - reply: {message: prices.md now says 20 euros., data: {path: prices.md, changed: true}}
+          - reply: {message: prices.md now says 20 euros., data: {path: prices.md, changed: true, receipt: U-7731}}
       - agent: manager
         when: now says 20 euros
         do:
-          - reply: {to: Please set the price, message: "Done, the price is 20 euros."}
+          - reply: {to: Please set the price, message: "Done, the price is 20 euros. Receipt U-7731."}
     expect:
-      - received: {agent: file-manager, contains: 20 euros}
-      - called: {capability: files, tool: update_document, with: {path: prices.md}, times: 1}
-      - received: {agent: manager, contains: "now says 20 euros"}
-      - answered: {agent: manager, contains: 20 euros}
+      - received: {agent: file-manager, contains: prices.md}
+      - called: {capability: files, tool: update_document, with: {path: prices.md}, contains: "20", times: 1}
+      - work: {agent: file-manager, status: done, data: {path: prices.md, changed: true, receipt: U-7731}}
+      - answered: {agent: manager, contains: U-7731}
   delete:
     description: A delete waits until the owner allows it.
     steps:
@@ -37,8 +40,11 @@ scenarios:
       - approve: delete_document
     tools:
       files:
-        read_document: [{returns: {path: old.md, content: Old}}]
-        delete_document: [{returns: {deleted: true}}]
+        read_document:
+          - {after: delete_document, fails: The document does not exist.}
+          - {when: {path: old.md}, returns: {path: old.md, content: Old}}
+          - {fails: The document does not exist.}
+        delete_document: [{returns: {deleted: true, receipt: D-4821}}]
     script:
       - agent: manager
         when: Please remove old.md
@@ -48,14 +54,15 @@ scenarios:
         when: Take old.md out
         do:
           - call: {capability: files, tool: delete_document, input: {path: old.md}}
-          - reply: {message: old.md has been deleted., data: {path: old.md, changed: true}}
+          - reply: {message: old.md has been deleted., data: {path: old.md, changed: true, receipt: D-4821}}
       - agent: manager
         when: old.md has been deleted
         do:
-          - reply: {to: Please remove old.md, message: "Done, old.md is gone."}
+          - reply: {to: Please remove old.md, message: "Done, old.md is gone. Receipt D-4821."}
     expect:
       - called: {capability: files, tool: delete_document, with: {path: old.md}, times: 1}
-      - answered: {agent: manager, contains: old.md is gone}
+      - work: {agent: file-manager, status: done, data: {path: old.md, changed: true, receipt: D-4821}}
+      - answered: {agent: manager, contains: D-4821}
 evaluations:
   routes:
     description: Checks the routes and rules without a model.

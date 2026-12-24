@@ -27,6 +27,13 @@
     "Answer": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "fails": {
           "not": {
             "pattern": "\\u0000"
@@ -616,6 +623,13 @@
       "additionalProperties": false,
       "properties": {
         "capability": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "contains": {
           "not": {
             "pattern": "\\u0000"
           },

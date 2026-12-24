@@ -43,6 +43,7 @@ export interface ToolCheck {
   capability: string
   tool: string
   with?: Record<string, unknown>
+  contains?: string
   times?: number
 }
 export interface WorkCheck {
@@ -74,6 +75,7 @@ export interface Step {
 }
 export interface Answer {
   when?: Record<string, unknown>
+  after?: string
   returns?: unknown
   fails?: string
   times?: number

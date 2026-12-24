@@ -181,6 +181,9 @@ func test(args []string) error {
 	parallel, verbose := f.Int("parallel", 2, "cases at the same time"), f.Bool("v", false, "show what the model saw")
 	slow := f.Float64("slow", 1, "multiply all time limits, for a busy computer")
 	asJSON := f.Bool("json", false, "print the results as JSON")
+	model := f.String("model", "", "a real model decides instead of the scripts. Its key is in TEAM_MODEL_KEY")
+	modelURL := f.String("model-url", "https://api.openai.com/v1", "address with the OpenAI chat completions protocol")
+	session := f.String("model-session-header", "", "header for a stable session id, if the model service needs one")
 	params := map[string]any{}
 	f.Func("set", "parameter=value, for text parameters", func(s string) error {
 		k, v, ok := strings.Cut(s, "=")
@@ -220,6 +223,14 @@ func test(args []string) error {
 		}
 		cases = append(cases, list...)
 	}
+	var real *conformance.Real
+	if *model != "" {
+		if f.NArg() == 0 {
+			return errors.New("the cases of the specification test the runtime and need no model. Name a team file")
+		}
+		real = &conformance.Real{URL: *modelURL, Name: *model, Key: os.Getenv("TEAM_MODEL_KEY"), SessionHeader: *session}
+		_ = os.Unsetenv("TEAM_MODEL_KEY") // The runtime does not need it.
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	var (
@@ -238,7 +249,7 @@ func test(args []string) error {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			o := conformance.Options{Parameters: params, Slow: *slow}
+			o := conformance.Options{Parameters: params, Slow: *slow, Real: real}
 			if *dir != "" {
 				full, _ := filepath.Abs(*dir)
 				o.Dir = filepath.Join(full, strings.ReplaceAll(c.Name, "/", "-"))

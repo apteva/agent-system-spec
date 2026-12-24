@@ -38,7 +38,7 @@
  {"why":"level of effort","file":"operations.team.yaml","replace":"effort: high","with":"effort: ultra"},
  {"why":"unknown scenario agent","file":"office.quality.yaml","replace":"send: {to: manager, message: Please set","with":"send: {to: boss, message: Please set"},
  {"why":"unknown scenario tool","file":"office.quality.yaml","replace":"held: delete_document","with":"held: drop_table"},
- {"why":"tool answer against the contract","file":"office.quality.yaml","replace":"update_document: [{returns: {path: prices.md}}]","with":"update_document: [{returns: {ok: true}}]"},
+ {"why":"tool answer against the contract","file":"office.quality.yaml","replace":"update_document: [{returns: {path: prices.md, receipt: U-7731}}]","with":"update_document: [{returns: {ok: true}}]"},
  {"why":"two fields in one step","file":"office.quality.yaml","replace":"- approve: delete_document","with":"- {approve: delete_document, stop: manager}"},
  {"why":"unknown evaluation","file":"office.quality.yaml","replace":"require: [routes, behavior]","with":"require: [routes, speed]"},
  {"why":"allowed and protected","file":"office.quality.yaml","replace":"protected: [permissions","with":"protected: [instructions"},

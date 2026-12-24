@@ -174,8 +174,10 @@ func instructions(t team.Team, k string) string {
 		}
 		people(c.Send, "tell something with `sessions_send` and `timeoutSeconds: 0`.")
 		people(c.Request, "ask something with `sessions_spawn`, without a `label`. The answer arrives as a message.")
-		people(c.Delegate, "hand over work with `sessions_spawn` and a short `label`. The result arrives as a message.")
+		people(c.Delegate, "hand over work with `sessions_spawn`, with a short title as `label`. The result arrives as a message.")
 	}
+	// OpenClaw tells every agent the folder it runs in.
+	b.WriteString("\n\n## Names\n\nThe workspace folder belongs to the program that runs you. Pass on the names of documents and files exactly as you got them.")
 	b.WriteString("\n\n## Finished work\n\nStart your last answer with `FAILED:` if you could not do the work.")
 	if a.Result != nil {
 		s, _ := json.Marshal(a.Result)
