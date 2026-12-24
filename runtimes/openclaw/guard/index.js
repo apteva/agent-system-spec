@@ -10,10 +10,13 @@ export function decide(rules, agent, tool, params) {
   const refuse = (blockReason) => ({ block: true, blockReason });
   if (!own) return refuse("This agent is not part of the agent system.");
   if (tool === "sessions_yield") return undefined;
+  // OpenClaw as it comes: only the tools that the file lists have rules.
+  if (own.full && tool !== "sessions_spawn" && !Object.hasOwn(own.tools, tool)) return undefined;
   if (tool === "sessions_spawn") {
     // A child with a label is a delegation, one without is a request. An agent
     // that may only delegate means a delegation, so it gets its label here.
     const to = params.agentId;
+    if (own.full && (!to || to === agent)) return undefined;
     const kind = params.label || (own.delegate.includes(to) && !own.request.includes(to)) ? "delegate" : "request";
     if (!to || !own[kind].includes(to)) return refuse(`You may not ${kind === "delegate" ? "delegate to" : "ask"} ${to || "yourself"}.`);
     if (kind === "request" || params.label) return undefined;

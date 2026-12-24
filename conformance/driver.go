@@ -49,6 +49,9 @@ type Setup struct {
 	System spec.System
 	Local  spec.Local
 	Dir    string
+	// Full leaves the runtime as somebody would install it: with its own tools,
+	// memory and defaults next to what the system lists.
+	Full bool
 	// ToolsURL answers POST {ToolsURL}/{capability}/{tool} for a runtime that
 	// connects tools over plain HTTP. The local file has the MCP addresses.
 	ToolsURL string

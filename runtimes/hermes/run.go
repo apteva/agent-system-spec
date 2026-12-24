@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/bridge"
 )
@@ -41,11 +43,20 @@ type Hermes struct {
 // Start writes the files into dir and starts the system there. It never reads
 // or changes the Hermes settings of the user.
 func Start(ctx context.Context, command, dir string, sys spec.System, l spec.Local, env []string) (*Hermes, error) {
-	out, err := Build(sys, l, dir)
+	return start(ctx, command, dir, sys, l, env, false)
+}
+
+func start(ctx context.Context, command, dir string, sys spec.System, l spec.Local, env []string, full bool) (*Hermes, error) {
+	out, err := compose(sys, l, full)
 	if err != nil {
 		return nil, err
 	}
 	home := filepath.Join(dir, "hermes")
+	if full {
+		if err := profiles(ctx, command, dir, home, env, slices.Sorted(maps.Keys(sys.Agents)), out); err != nil {
+			return nil, err
+		}
+	}
 	h := &Hermes{keys: map[string]string{}, runs: map[string]string{}}
 	if h.Bridge, err = bridge.New(sys, h, filepath.Join(dir, "bridge.json")); err != nil {
 		return nil, err
@@ -108,6 +119,44 @@ func Start(ctx context.Context, command, dir string, sys spec.System, l spec.Loc
 	}
 	h.Run()
 	return h, nil
+}
+
+// profiles lets Hermes make the profiles itself, with its skills and default
+// plugins, and adds what the system needs to their settings.
+func profiles(ctx context.Context, command, dir, home string, env []string, names []string, out map[string][]byte) error {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	for _, k := range names {
+		// A profile that is there already saves the download of the plugins.
+		if _, err := os.Stat(filepath.Join(home, "profiles", k, "config.yaml")); err != nil {
+			cmd := exec.CommandContext(ctx, command, "profile", "create", k, "--no-alias")
+			cmd.Env, cmd.Dir = append(env, "HOME="+dir, "HERMES_HOME="+home, "NO_COLOR=1"), dir
+			if b, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("Hermes made no profile for %s: %w\n%s", k, err, b)
+			}
+		}
+		name := "profiles/" + k + "/config.yaml"
+		b, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil {
+			return err
+		}
+		var config, own obj
+		if err := errors.Join(yaml.Unmarshal(b, &config), json.Unmarshal(out[name], &own)); err != nil {
+			return err
+		}
+		if p, ok := config["plugins"].(obj); ok {
+			if more, ok := p["enabled"].([]any); ok {
+				q := own["plugins"].(obj)
+				q["enabled"] = append(q["enabled"].([]any), more...)
+			}
+		}
+		maps.Copy(config, own)
+		if out[name], err = json.MarshalIndent(config, "", "  "); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // secrets lists the variables that the files of one agent name. Hermes gives

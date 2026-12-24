@@ -51,6 +51,12 @@ func toolName(capability, tool string) (string, error) {
 // Build returns the files for a Hermes home. Each agent becomes a profile.
 // Start adds the addresses and keys of one run.
 func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
+	return compose(sys, l, false)
+}
+
+// compose also builds a system on Hermes as it comes: with its own tools,
+// memory and skills.
+func compose(sys spec.System, l spec.Local, full bool) (map[string][]byte, error) {
 	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
@@ -137,7 +143,17 @@ func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
 			// Hermes tells every agent the folder it runs in.
 			"agent": obj{"environment_hint": "The folders above belong to the program that runs you. Pass on the names of documents and files exactly as you got them."},
 		})
+		if full {
+			delete(config, "platform_toolsets")
+			delete(config, "memory")
+			delete(config, "tools")
+			delete(config, "approvals")
+			open = []string{""}
+		}
 		maps.Copy(config, fixed)
+		if full {
+			delete(config, "security")
+		}
 		dir := path.Join("profiles", k)
 		var err error
 		// Hermes reads YAML, and JSON is valid YAML.
@@ -155,6 +171,9 @@ func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
 	}
 	main := obj{"gateway": obj{"multiplex_profiles": true}, "plugins": obj{"auto_update_check_hours": 0}}
 	maps.Copy(main, fixed)
+	if full {
+		delete(main, "security")
+	}
 	var err error
 	out["config.yaml"], err = json.MarshalIndent(main, "", "  ")
 	return out, err

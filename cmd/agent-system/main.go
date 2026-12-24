@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -184,6 +185,8 @@ func test(args []string) error {
 	model := f.String("model", "", "a real model decides instead of the scripts. Its key is in AGENT_SYSTEM_MODEL_KEY")
 	modelURL := f.String("model-url", "https://api.openai.com/v1", "address with the OpenAI chat completions protocol")
 	session := f.String("model-session-header", "", "header for a stable session id, if the model service needs one")
+	stdin := f.Bool("model-key-stdin", false, "read the key of the model from standard input, so that no agent with a terminal can find it")
+	full := f.Bool("full", false, "leave the runtime as it comes, with its own tools and memory. This compares runtimes and does not test the rules")
 	params := map[string]any{}
 	f.Func("set", "parameter=value, for text parameters", func(s string) error {
 		k, v, ok := strings.Cut(s, "=")
@@ -224,12 +227,22 @@ func test(args []string) error {
 		cases = append(cases, list...)
 	}
 	var real *conformance.Real
+	if *full && *model == "" {
+		return errors.New("the scripts only know the listed tools, so -full needs a -model")
+	}
 	if *model != "" {
 		if f.NArg() == 0 {
 			return errors.New("the cases of the specification test the runtime and need no model. Name an agent system file")
 		}
 		real = &conformance.Real{URL: *modelURL, Name: *model, Key: os.Getenv("AGENT_SYSTEM_MODEL_KEY"), SessionHeader: *session}
 		_ = os.Unsetenv("AGENT_SYSTEM_MODEL_KEY") // The runtime does not need it.
+		if *stdin {
+			b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<16))
+			if err != nil {
+				return err
+			}
+			real.Key = strings.TrimSpace(string(b))
+		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -249,7 +262,7 @@ func test(args []string) error {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			o := conformance.Options{Parameters: params, Slow: *slow, Real: real}
+			o := conformance.Options{Parameters: params, Slow: *slow, Real: real, Full: *full}
 			if *dir != "" {
 				full, _ := filepath.Abs(*dir)
 				o.Dir = filepath.Join(full, strings.ReplaceAll(c.Name, "/", "-"))
@@ -266,6 +279,9 @@ func test(args []string) error {
 			}
 			if !*asJSON {
 				fmt.Printf("%-12s %-28s %6s  %s\n", res.Status, res.Case, res.Took.Round(100*time.Millisecond), res.Detail)
+				if res.Usage != nil {
+					fmt.Printf("%-12s answered after %s with %s\n", "", res.Answered.Round(100*time.Millisecond), res.Usage)
+				}
 			}
 			if *verbose {
 				fmt.Fprintln(os.Stderr, res.Log)

@@ -41,6 +41,13 @@
           "pattern": "\\S",
           "type": "string"
         },
+        "from": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "returns": {},
         "times": {
           "maximum": 2147483647,

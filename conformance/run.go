@@ -89,6 +89,11 @@ type Result struct {
 	// Detail says what went wrong, or which feature is missing.
 	Detail string        `json:"detail,omitempty"`
 	Took   time.Duration `json:"took"`
+	// Answered is the time from the first step until everything expected had
+	// happened, and Usage what it took until the agents were quiet. Only with
+	// a real model.
+	Answered time.Duration `json:"answered,omitempty"`
+	Usage    *Usage        `json:"usage,omitempty"`
 	// Log is what the model saw and did.
 	Log string `json:"-"`
 }
@@ -105,6 +110,9 @@ type Options struct {
 	Dir string
 	// Real decides instead of the scripts. The checks stay the same.
 	Real *Real
+	// Full compares runtimes as they come, with their own tools and memory.
+	// That is no test of the rules.
+	Full bool
 }
 
 // Run tests one case on one runtime.
@@ -152,6 +160,9 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 
 	local := spec.Local{APIVersion: spec.Version, Kind: "Local", Parameters: o.Parameters, Models: map[string]spec.Model{}, Capabilities: map[string]spec.Binding{}, Accept: spec.Safeguards}
 	scripted := spec.Model{Provider: "scripted", Model: "scripted", URL: modelURL + "/v1", KeyEnv: "AGENT_SYSTEM_TEST_KEY"}
+	if o.Real != nil {
+		scripted.Model = o.Real.Name
+	}
 	local.Models[spec.DefaultModel] = scripted
 	for k := range c.System.Agents {
 		if a := c.System.Agent(k); a.Model != "" {
@@ -181,20 +192,22 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	defer func() {
 		m.mu.Lock()
 		if m.real != nil {
-			m.note("%d calls and %d tokens of %s", m.calls, m.tokens, m.real.Name)
+			res.Usage = &m.use
+			m.note("%s: %s", m.real.Name, m.use)
 		}
 		res.Log = m.log.String()
 		m.mu.Unlock()
 	}()
 	starting, started := context.WithTimeout(ctx, time.Duration(slow*float64(3*time.Minute)))
 	defer started()
-	if err := d.Deploy(starting, Setup{System: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
+	if err := d.Deploy(starting, Setup{System: resolved, Local: local, Dir: dir, Full: o.Full, ToolsURL: toolsURL + "/http"}); err != nil {
 		res.Detail = "deploy: " + err.Error()
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	r := &run{ctx, d, m, s}
+	sent := time.Now()
 	for i, step := range c.Scenario.Steps {
 		if err := r.step(step); err != nil {
 			if errors.Is(err, ErrUnsupported) {
@@ -214,9 +227,17 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		}
 	}
 	// Give wrong things the time to happen.
-	select {
-	case <-time.After(o.Settle):
-	case <-ctx.Done():
+	if o.Real == nil {
+		select {
+		case <-time.After(o.Settle):
+		case <-ctx.Done():
+		}
+	} else {
+		// Work after the answer costs too.
+		res.Answered = time.Since(sent).Round(time.Millisecond)
+		for m.idle() < 5*o.Settle && ctx.Err() == nil {
+			time.Sleep(200 * time.Millisecond)
+		}
 	}
 	for i, x := range c.Scenario.Expect {
 		if t := x.NotCalled; t != nil && s.count(*t) > 0 {

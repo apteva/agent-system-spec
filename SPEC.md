@@ -138,7 +138,7 @@ A scenario in a `Quality` file has `steps` that happen to the system, `tools` th
 
 The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called.
 
-A scenario of a system can run both ways: `agent-system test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer.
+A scenario of a system can run both ways: `agent-system test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer. An answer with `from` returns what an agent wrote with another tool before.
 
 | Result | Meaning |
 |---|---|

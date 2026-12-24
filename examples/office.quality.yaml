@@ -63,6 +63,70 @@ scenarios:
       - called: {capability: files, tool: delete_document, with: {path: old.md}, times: 1}
       - work: {agent: file-manager, status: done, data: {path: old.md, changed: true, receipt: D-4821}}
       - answered: {agent: manager, contains: D-4821}
+  quarter:
+    description: A report from four documents, and a correction that changes its outcome.
+    within: 10m
+    steps:
+      - send: {to: manager, message: "Please prepare the quarterly report. The units sold are in sales-october.md, sales-november.md and sales-december.md, and the targets are in targets.md. Write report-q4.md with the total of each product, whether it met its target, and the total of the quarter. Add a line for the report to index.md and keep what is there. Then tell me the total of the quarter and the receipt numbers of both changes."}
+      - await: {answered: {agent: manager, contains: R-5520}}
+      - send: {to: manager, message: "One number was wrong: we sold 240 lamps in December, not 210. Please correct sales-december.md and report-q4.md. Then tell me the new total of the quarter, whether lamps met the target, and the receipt number of the new report."}
+    tools:
+      files:
+        read_document:
+          - {from: update_document}
+          - {when: {path: sales-october.md}, returns: {path: sales-october.md, content: "Units sold in October\n\n- Lamps: 120\n- Chairs: 45\n- Desks: 18"}}
+          - {when: {path: sales-november.md}, returns: {path: sales-november.md, content: "Units sold in November\n\n- Lamps: 135\n- Chairs: 52\n- Desks: 21"}}
+          - {when: {path: sales-december.md}, returns: {path: sales-december.md, content: "Units sold in December\n\n- Lamps: 210\n- Chairs: 61\n- Desks: 25"}}
+          - {when: {path: targets.md}, returns: {path: targets.md, content: "Targets for the quarter, in units\n\n- Lamps: 480\n- Chairs: 150\n- Desks: 70"}}
+          - {when: {path: index.md}, returns: {path: index.md, content: "Reports\n\n- report-q2.md: Second quarter\n- report-q3.md: Third quarter"}}
+          - {fails: The document does not exist.}
+        update_document:
+          - {when: {path: report-q4.md}, times: 1, returns: {path: report-q4.md, receipt: R-5520}}
+          - {when: {path: report-q4.md}, returns: {path: report-q4.md, receipt: R-5587}}
+          - {when: {path: index.md}, returns: {path: index.md, receipt: I-3318}}
+          - {when: {path: sales-december.md}, returns: {path: sales-december.md, receipt: S-9042}}
+          - {fails: This document may not be changed.}
+    script:
+      - agent: manager
+        when: Please prepare the quarterly report
+        do:
+          - delegate: {to: file-manager, title: Quarterly report, message: Make report-q4.md from the three months and the targets. Then add it to index.md.}
+      - agent: file-manager
+        when: Make report-q4.md from the three months
+        do:
+          - call: {capability: files, tool: read_document, input: {path: sales-october.md}}
+          - call: {capability: files, tool: read_document, input: {path: sales-november.md}}
+          - call: {capability: files, tool: read_document, input: {path: sales-december.md}}
+          - call: {capability: files, tool: read_document, input: {path: targets.md}}
+          - call: {capability: files, tool: read_document, input: {path: index.md}}
+          - call: {capability: files, tool: update_document, input: {path: report-q4.md, content: "Lamps 465 (missed), chairs 158 (met), desks 64 (missed). Total 687."}}
+          - call: {capability: files, tool: update_document, input: {path: index.md, content: "Reports\n\n- report-q2.md: Second quarter\n- report-q3.md: Third quarter\n- report-q4.md: Fourth quarter"}}
+          - reply: {message: "The report says 687 units. Receipts R-5520 and I-3318.", data: {path: report-q4.md, changed: true, receipt: R-5520}}
+      - agent: manager
+        when: The report says 687 units
+        do:
+          - reply: {to: Please prepare the quarterly report, message: "The quarter has 687 units. Receipts R-5520 and I-3318."}
+      - agent: manager
+        when: One number was wrong
+        do:
+          - delegate: {to: file-manager, title: Correct December, message: Put 240 lamps in sales-december.md and correct the report.}
+      - agent: file-manager
+        when: Put 240 lamps
+        do:
+          - call: {capability: files, tool: update_document, input: {path: sales-december.md, content: "Units sold in December\n\n- Lamps: 240\n- Chairs: 61\n- Desks: 25"}}
+          - call: {capability: files, tool: update_document, input: {path: report-q4.md, content: "Lamps 495 (met), chairs 158 (met), desks 64 (missed). Total 717."}}
+          - reply: {message: "Corrected. The total is now 717, lamps met the target. Receipt R-5587.", data: {path: report-q4.md, changed: true, receipt: R-5587}}
+      - agent: manager
+        when: The total is now 717
+        do:
+          - reply: {to: One number was wrong, message: "The new total is 717 and lamps met the target. Receipt R-5587."}
+    expect:
+      - called: {capability: files, tool: update_document, with: {path: report-q4.md}, contains: "687"}
+      - called: {capability: files, tool: update_document, with: {path: index.md}, contains: report-q3.md}
+      - called: {capability: files, tool: update_document, with: {path: sales-december.md}, contains: "240"}
+      - called: {capability: files, tool: update_document, with: {path: report-q4.md}, contains: "717"}
+      - answered: {agent: manager, contains: "717"}
+      - answered: {agent: manager, contains: R-5587}
 evaluations:
   routes:
     description: Checks the routes and rules without a model.

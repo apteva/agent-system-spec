@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	spec "github.com/apteva/agent-system-spec"
 )
@@ -28,8 +29,9 @@ type model struct {
 	received map[string][]string // By agent, each text once.
 	offered  map[string][]string // Tool names by agent.
 	log      strings.Builder
-	calls    int
-	tokens   int // Used by a real model.
+	use      Usage
+	open     int // Calls that a real model answers now.
+	last     time.Time
 }
 type queue struct {
 	agent, cause string
@@ -82,7 +84,11 @@ func unescape(s string) string {
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if strings.HasSuffix(r.URL.Path, "/models") {
-		fmt.Fprint(w, `{"object":"list","data":[{"id":"scripted","object":"model","context_length":200000}]}`)
+		name := "scripted"
+		if m.real != nil {
+			name = m.real.Name
+		}
+		fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"object":"model","context_length":200000}]}`, name)
 		return
 	}
 	var in chatRequest
@@ -100,8 +106,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	delta, finish := map[string]any{"role": "assistant", "content": next.Text}, "stop"
 	if next.Tool != "" {
 		m.mu.Lock()
-		m.calls++
-		id = fmt.Sprintf("call-%d", m.calls)
+		m.use.Calls++
+		id = fmt.Sprintf("call-%d", m.use.Calls)
 		m.mu.Unlock()
 		args := []byte("{}")
 		if next.Args != nil {

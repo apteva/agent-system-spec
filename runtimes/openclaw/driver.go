@@ -2,9 +2,11 @@ package openclaw
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -48,9 +51,14 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	d.setup, d.token = s, rand.Text()
 	state := filepath.Join(s.Dir, "openclaw")
-	files, err := Build(s.System, s.Local, state)
+	files, err := compose(s.System, s.Local, state, s.Full)
 	if err != nil {
 		return err
+	}
+	if s.Full {
+		if err := d.workspaces(ctx, state, files); err != nil {
+			return err
+		}
 	}
 	for name, b := range files {
 		p := filepath.Join(state, name)
@@ -99,6 +107,30 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// workspaces lets OpenClaw make the folders of the agents, with its own files,
+// and adds the instructions. An agent with a name does not ask for one.
+func (d *Driver) workspaces(ctx context.Context, state string, files map[string][]byte) error {
+	for k, a := range d.setup.System.Agents {
+		dir := filepath.Join(state, "workspace", k)
+		cmd := exec.CommandContext(ctx, d.Command, "agents", "add", k, "--workspace", dir, "--non-interactive")
+		cmd.Env, cmd.Dir = append(os.Environ(), "HOME="+d.setup.Dir, "OPENCLAW_STATE_DIR="+state, "NO_COLOR=1"), d.setup.Dir
+		if b, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("OpenClaw did not add %s: %w\n%s", k, err, b)
+		}
+		own, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+		if err != nil {
+			return err
+		}
+		name := "workspace/" + k + "/AGENTS.md"
+		files[name] = slices.Concat(own, []byte("\n"), files[name])
+		files["workspace/"+k+"/IDENTITY.md"] = fmt.Appendf(nil, "# IDENTITY.md - Who Am I?\n\n- **Name:** %s\n", cmp.Or(a.Name, k))
+		if err := os.Remove(filepath.Join(dir, "BOOTSTRAP.md")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Driver) Close() error {

@@ -55,6 +55,14 @@ To let a real model decide instead of the script, name one that speaks the OpenA
 AGENT_SYSTEM_MODEL_KEY=... go run ./cmd/agent-system test -runtime openclaw -model NAME -model-url https://example.com/v1 -slow 4 examples/office.system.yaml
 ```
 
+With a real model, the result also says how many calls and tokens it took, until the agents are quiet.
+
+The runtime normally gets only what the system lists. With `-full` it stays as somebody would install it, with its own tools, skills and memory. Use this to compare runtimes with each other: it does not test the rules. An agent may then have a terminal, so run it in a virtual machine or container, and give the key with `-model-key-stdin`:
+
+```sh
+printf %s "$KEY" | agent-system test -runtime hermes -full -model-key-stdin -model NAME -model-url https://example.com/v1 -slow 4 examples/office.system.yaml
+```
+
 `compare` says what a runtime cannot do for a system before anything is installed.
 
 ## Use it in code

@@ -30,7 +30,7 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) (err error) {
 		d.Command = "hermes"
 	}
 	d.setup, d.held = s, map[string]Held{}
-	d.h, err = Start(ctx, d.Command, s.Dir, s.System, s.Local, append(os.Environ(), "AGENT_SYSTEM_TEST_KEY=test"))
+	d.h, err = start(ctx, d.Command, s.Dir, s.System, s.Local, append(os.Environ(), "AGENT_SYSTEM_TEST_KEY=test"), s.Full)
 	return err
 }
 func (d *Driver) Close() error {

@@ -29,19 +29,34 @@ type tools struct {
 type toolCall struct {
 	Capability, Tool string
 	Input            map[string]any
+	Failed           bool
 }
 
 func (s *tools) call(capability, name string, input map[string]any) (any, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tool := strings.TrimSuffix(name, Suffix)
-	s.calls = append(s.calls, toolCall{capability, tool, input})
+	s.calls = append(s.calls, toolCall{Capability: capability, Tool: tool, Input: input})
+	now := len(s.calls) - 1
 	for i, a := range s.answers[capability][tool] {
 		k := fmt.Sprint(capability, "/", tool, "/", i)
 		if !includes(input, a.When) || a.Times > 0 && s.used[k] >= a.Times || a.After != "" && s.used[capability+"/"+a.After] == 0 {
 			continue
 		}
+		if a.From != "" {
+			written := -1
+			for i, c := range s.calls[:now] {
+				if c.Capability == capability && c.Tool == a.From && !c.Failed && includes(c.Input, input) {
+					written = i
+				}
+			}
+			if written < 0 {
+				continue
+			}
+			a.Returns = s.calls[written].Input
+		}
 		s.used[k]++
+		s.calls[now].Failed = a.Fails != ""
 		if a.Fails == "" {
 			s.used[capability+"/"+tool]++
 		}

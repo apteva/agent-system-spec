@@ -78,6 +78,7 @@ export interface Answer {
   after?: string
   returns?: unknown
   fails?: string
+  from?: string
   times?: number
 }
 export interface Outgoing {

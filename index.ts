@@ -221,7 +221,8 @@ function scenario(sys: System, s: Scenario) {
   for (const [c, tools] of Object.entries(s.tools ?? {})) for (const [k, answers] of Object.entries(tools)) {
     tool(c, k)
     answers.forEach((a: Answer) => {
-      fail((a.returns != null) === !!a.fails, 'set either returns or fails')
+      fail([a.returns != null, a.fails, a.from].filter(Boolean).length !== 1, 'set one of returns, fails and from')
+      for (const other of [a.after, a.from]) if (other) tool(c, other)
       const output = sys.capabilities![c].tools![k].output
       fail(a.returns != null && output && !ajv.validate(output, a.returns), 'the answer does not fit the output of the tool')
     })

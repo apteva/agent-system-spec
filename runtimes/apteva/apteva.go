@@ -35,6 +35,12 @@ func slug(capability string) string { return "team-" + strings.ReplaceAll(capabi
 // Build returns system.json, which the page or the API for project systems
 // imports, and one integration per MCP server of the local file.
 func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
+	return compose(sys, l, false)
+}
+
+// compose also builds a system with the memory that the page for new agents
+// switches on. Apteva gives an agent its other own tools in any case.
+func compose(sys spec.System, l spec.Local, full bool) (map[string][]byte, error) {
 	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
@@ -87,6 +93,9 @@ func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
 		}
 		if a.Result != nil {
 			x["result"] = a.Result
+		}
+		if full {
+			x["memory"] = "notes+flush"
 		}
 		permissions := obj{}
 		for _, c := range a.Capabilities {

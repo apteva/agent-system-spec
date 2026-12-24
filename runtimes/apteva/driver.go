@@ -57,7 +57,7 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if err != nil {
 		return err
 	}
-	files, err := Build(s.System, s.Local, "")
+	files, err := compose(s.System, s.Local, s.Full)
 	if err != nil {
 		return err
 	}
@@ -168,6 +168,11 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 	if err := d.call(ctx, http.MethodPost, "/auth/onboarding/complete", obj{"interface_level": "business"}, nil); err != nil {
 		return err
 	}
+	if d.setup.Full {
+		if err := d.warm(ctx, status.Project); err != nil {
+			return err
+		}
+	}
 	in := obj{"document": string(system)}
 	var plan struct {
 		Base     int
@@ -220,6 +225,30 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 		}
 		return err
 	})
+}
+
+// warm runs an agent for a moment. A new server only gives agents memory once
+// it has seen that its Core supports that.
+func (d *Driver) warm(ctx context.Context, project string) error {
+	var first struct {
+		ID int64
+	}
+	if err := d.call(ctx, http.MethodPost, "/agents", obj{"name": "first", "directive": "Do nothing.", "project_id": project}, &first); err != nil {
+		return err
+	}
+	if err := d.until(ctx, func() error {
+		var levels struct {
+			Supported bool
+		}
+		err := errors.Join(d.call(ctx, http.MethodGet, fmt.Sprintf("/agents/%d/memory-settings", first.ID), nil, nil), d.call(ctx, http.MethodGet, "/memory-levels", nil, &levels))
+		if err == nil && !levels.Supported {
+			err = errors.New("Core reports no memory")
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	return d.call(ctx, http.MethodDelete, fmt.Sprintf("/agents/%d", first.ID), nil, nil)
 }
 
 func (d *Driver) Close() error {

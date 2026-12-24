@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Real is a model that decides instead of the script of a scenario. The test
@@ -21,10 +23,48 @@ type Real struct {
 	SessionHeader string
 }
 
+// Usage is what a system needed from a real model.
+type Usage struct {
+	Calls int `json:"calls"`
+	// Input has Cached in it: what the service had read before and bills less.
+	Input  int `json:"input"`
+	Cached int `json:"cached"`
+	Output int `json:"output"`
+	// Unmetered calls came without a count.
+	Unmetered int `json:"unmetered,omitempty"`
+	// Tools counts what the agents called, by the name on the runtime.
+	Tools map[string]int `json:"tools"`
+}
+
+func (u Usage) String() string {
+	s := fmt.Sprintf("%d calls, %d tokens in (%d cached), %d out", u.Calls, u.Input, u.Cached, u.Output)
+	if u.Unmetered > 0 {
+		s += fmt.Sprintf(", %d calls without a count", u.Unmetered)
+	}
+	return s
+}
+
+// idle is the time since the last answer of the model.
+func (m *model) idle() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.open > 0 {
+		return 0
+	}
+	return time.Since(m.last)
+}
+
 func (m *model) forward(w http.ResponseWriter, r *http.Request, raw []byte, in chatRequest) {
 	m.mu.Lock()
 	agent, _ := m.observe(in)
+	m.open++
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.open--
+		m.last = time.Now()
+	}()
 	var body map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &body)
 	body["model"], _ = json.Marshal(m.real.Name)
@@ -78,13 +118,22 @@ func (m *model) forward(w http.ResponseWriter, r *http.Request, raw []byte, in c
 		m.note("%s got %s from the model: %.500s", agent, res.Status, all.String())
 		return
 	}
-	text, calls, tokens := answer(all.Bytes())
-	m.calls++
-	m.tokens += tokens
+	text, calls, use := answer(all.Bytes())
+	m.use.Calls++
+	m.use.Input += use.Input
+	m.use.Cached += use.Cached
+	m.use.Output += use.Output
+	if use.Input == 0 {
+		m.use.Unmetered++
+	}
 	if text != "" {
 		m.note("%s said: %s", agent, text)
 	}
 	for _, c := range calls {
+		if m.use.Tools == nil {
+			m.use.Tools = map[string]int{}
+		}
+		m.use.Tools[c.Name]++
 		m.note("%s did: %s %s", agent, c.Name, c.Arguments)
 	}
 }
@@ -92,7 +141,7 @@ func (m *model) forward(w http.ResponseWriter, r *http.Request, raw []byte, in c
 type toolUse struct{ Name, Arguments string }
 
 // answer reads a whole or a streamed answer of a model.
-func answer(raw []byte) (text string, calls []*toolUse, tokens int) {
+func answer(raw []byte) (text string, calls []*toolUse, use Usage) {
 	type part struct {
 		Content   string
 		ToolCalls []struct {
@@ -108,13 +157,20 @@ func answer(raw []byte) (text string, calls []*toolUse, tokens int) {
 		var x struct {
 			Choices []struct{ Delta, Message part }
 			Usage   struct {
-				Total int `json:"total_tokens"`
+				Input   int `json:"prompt_tokens"`
+				Output  int `json:"completion_tokens"`
+				Cached  int `json:"cached_tokens"`
+				Details struct {
+					Cached int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
 			}
 		}
 		if json.Unmarshal(bytes.TrimPrefix(bytes.TrimSpace(line), []byte("data:")), &x) != nil {
 			continue
 		}
-		tokens = max(tokens, x.Usage.Total)
+		use.Input = max(use.Input, x.Usage.Input)
+		use.Output = max(use.Output, x.Usage.Output)
+		use.Cached = max(use.Cached, x.Usage.Cached, x.Usage.Details.Cached)
 		for _, c := range x.Choices {
 			for _, p := range []part{c.Delta, c.Message} {
 				text += p.Content
@@ -128,5 +184,5 @@ func answer(raw []byte) (text string, calls []*toolUse, tokens int) {
 			}
 		}
 	}
-	return text, calls, tokens
+	return text, calls, use
 }

@@ -32,6 +32,12 @@ type obj = map[string]any
 // Build returns the files for an OpenClaw state folder. Secrets stay in the
 // environment variables that the local file names.
 func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error) {
+	return compose(sys, l, dir, false)
+}
+
+// compose also builds a system on OpenClaw as it comes: with its own tools,
+// skills, plugins and workspace files.
+func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][]byte, error) {
 	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
@@ -122,6 +128,12 @@ func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error)
 			"subagents": obj{"allowAgents": workers, "requireAgentId": true, "delegateToolsTo": workers, "delegateToolsWithoutOwnAllowlist": true},
 			"skills":    []string{},
 		}
+		if full {
+			rules[k].(obj)["full"] = true
+			delete(entry, "tools")
+			delete(entry, "skills")
+			entry["subagents"] = obj{"allowAgents": append(slices.Clone(workers), k)}
+		}
 		if a.Description != "" {
 			entry["description"] = a.Description
 		}
@@ -146,6 +158,11 @@ func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error)
 		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
 		"mcp":     obj{"servers": servers},
 		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
+	}
+	if full {
+		delete(config["agents"].(obj), "defaults")
+		delete(config["plugins"].(obj), "allow")
+		config["tools"] = obj{"profile": "full"}
 	}
 	if len(providers) > 0 {
 		config["models"] = obj{"providers": providers}

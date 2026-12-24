@@ -68,6 +68,9 @@ type Answer struct {
 	After   string `json:"after,omitempty" yaml:"after,omitempty"`
 	Returns any    `json:"returns,omitempty" yaml:"returns,omitempty"`
 	Fails   string `json:"fails,omitempty" yaml:"fails,omitempty"`
+	// From returns the input of the last call of another tool that worked and had
+	// the same values. So a test can read what an agent wrote before.
+	From string `json:"from,omitempty" yaml:"from,omitempty"`
 	// Times limits how often it is used. Zero means always.
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
 }
@@ -303,12 +306,21 @@ func (sys System) checkScenario(s Scenario) error {
 				return err
 			}
 			for _, x := range answers {
-				if (x.Returns == nil) == (x.Fails == "") {
-					return fmt.Errorf("tools.%s.%s: set either returns or fails", capability, name)
+				n := 0
+				for _, on := range []bool{x.Returns != nil, x.Fails != "", x.From != ""} {
+					if on {
+						n++
+					}
 				}
-				if x.After != "" {
-					if err := tool(capability, x.After); err != nil {
-						return fmt.Errorf("tools.%s.%s: after: %w", capability, name, err)
+				if n != 1 {
+					return fmt.Errorf("tools.%s.%s: set one of returns, fails and from", capability, name)
+				}
+				for field, other := range map[string]string{"after": x.After, "from": x.From} {
+					if other == "" {
+						continue
+					}
+					if err := tool(capability, other); err != nil {
+						return fmt.Errorf("tools.%s.%s: %s: %w", capability, name, field, err)
 					}
 				}
 				if x.Returns != nil {
