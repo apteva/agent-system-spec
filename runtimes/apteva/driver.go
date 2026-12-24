@@ -349,12 +349,15 @@ func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
 
 func (d *Driver) Work(ctx context.Context) ([]conformance.Work, error) {
 	var page struct {
-		Items []struct{ Owner, Title, Status string }
+		Items []struct {
+			Owner, Title, Status string
+			Data                 map[string]any
+		}
 	}
 	err := d.call(ctx, http.MethodGet, d.system+"/work", nil, &page)
 	var out []conformance.Work
 	for _, x := range page.Items {
-		out = append(out, conformance.Work{Agent: x.Owner, Title: x.Title, Status: x.Status})
+		out = append(out, conformance.Work{Agent: x.Owner, Title: x.Title, Status: x.Status, Data: x.Data})
 	}
 	return out, err
 }
@@ -418,7 +421,11 @@ func (d *Driver) Native(agent string, a team.Action, p conformance.Prompt) (conf
 	switch {
 	case a.Reply != nil:
 		outcome := map[bool]string{true: "failed", false: "completed"}[a.Reply.Failed]
-		return use("reply", "", a.Reply.Message, obj{"parent_id": message(p, p.Answers), "outcome": outcome})
+		more := obj{"parent_id": message(p, p.Answers), "outcome": outcome}
+		if a.Reply.Data != nil {
+			more["data"] = a.Reply.Data
+		}
+		return use("reply", "", a.Reply.Message, more)
 	case a.Send != nil:
 		return use("send", a.Send.To, a.Send.Message, nil)
 	case a.Request != nil:

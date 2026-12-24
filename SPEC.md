@@ -136,7 +136,15 @@ Before it deploys a team, a runtime MUST compare what the team uses with what it
 
 A scenario in a `Quality` file has `steps` that happen to the team, `tools` that give made-up answers and `expect`, what must be true. With a `script`, fixed decisions replace the model, so the runtime itself is tested. Without it, the agents decide.
 
-The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called. A runtime may claim `exact` only if the cases for that feature pass.
+The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called.
+
+| Result | Meaning |
+|---|---|
+| `passed`, `failed` | The runtime follows the rule, or it does not although it claims to |
+| `differs` | The runtime does something else, and its `Runtime` document says so |
+| `unsupported` | The runtime does not offer the feature |
+
+A runtime may claim `exact` only if the cases for that feature pass. Section 3 lists the rules without a case.
 
 ## 6. Versions
 

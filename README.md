@@ -8,6 +8,16 @@ A file format for a team of agents that works over time, independent of the runt
 - [examples](examples): a minimal team, an office and a customer desk that uses every part
 - [conformance](conformance): tests that any runtime can run
 - [runtimes](runtimes): adapters, each with a statement of what it supports
+- [bridge](bridge): messages, work, schedules and budgets for runtimes that have none between agents
+
+| | [OpenClaw](runtimes/openclaw/runtime.yaml) | [Hermes](runtimes/hermes/runtime.yaml) | [Apteva](runtimes/apteva/runtime.yaml) |
+|---|---|---|---|
+| Messages, work, results | yes | with the bridge | yes |
+| Tools with allow, ask and deny | yes, with a plugin | yes, with a plugin | yes |
+| Schedules and token budgets | no | with the bridge | yes |
+| Questions to the owner stay open | no | with the bridge | yes |
+
+None of the adapters supports event triggers, cost budgets, skills or adding agents yet. `team compare` says so before a deployment.
 
 ```yaml
 apiVersion: agentteam/v1alpha1
@@ -36,6 +46,8 @@ go run ./cmd/team compare examples/office.team.yaml examples/office.local.yaml r
 go run ./cmd/team test -runtime openclaw                                   # the specification
 go run ./cmd/team test -runtime openclaw examples/office.team.yaml         # one team
 ```
+
+`-runtime` is `openclaw`, `hermes` or `apteva`. The tests start their own copy of the runtime in a new folder and need no model and no account. Name its program with `-command` if it is not on the path. On a busy computer, add `-slow 3`.
 
 `compare` says what a runtime cannot do for a team before anything is installed.
 

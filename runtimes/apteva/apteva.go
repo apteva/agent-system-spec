@@ -85,6 +85,9 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		if a.Budget != nil {
 			x["budget"] = a.Budget
 		}
+		if a.Result != nil {
+			x["result"] = a.Result
+		}
 		permissions := obj{}
 		for _, c := range a.Capabilities {
 			rules := []obj{}
