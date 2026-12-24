@@ -49,6 +49,12 @@ go run ./cmd/team test -runtime openclaw examples/office.team.yaml         # one
 
 `-runtime` is `openclaw`, `hermes` or `apteva`. The tests start their own copy of the runtime in a new folder and need no model and no account. Name its program with `-command` if it is not on the path. On a busy computer, add `-slow 3`.
 
+To let a real model decide instead of the script, name one that speaks the OpenAI chat completions protocol. The tools still give made-up answers. The key stays in the test kit, the runtime never gets it:
+
+```sh
+TEAM_MODEL_KEY=... go run ./cmd/team test -runtime openclaw -model NAME -model-url https://example.com/v1 -slow 4 examples/office.team.yaml
+```
+
 `compare` says what a runtime cannot do for a team before anything is installed.
 
 ## Use it in code
@@ -65,3 +71,7 @@ Implement the `Driver` interface in [conformance/driver.go](conformance/driver.g
 bun install --frozen-lockfile
 go test ./... && bun test
 ```
+
+## License
+
+[Apache 2.0](LICENSE)
