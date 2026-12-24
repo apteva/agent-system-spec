@@ -1,4 +1,4 @@
-package agentteam
+package agentsystem
 
 import (
 	"bytes"
@@ -191,10 +191,10 @@ func Marshal(doc any) ([]byte, error) { return yaml.Marshal(doc) }
 var placeholder = regexp.MustCompile(`\\?\{\{([^{}]*)\}\}`)
 
 // placeholders checks that text only names declared parameters.
-func (t Team) placeholders(texts ...string) error {
+func (sys System) placeholders(texts ...string) error {
 	for _, text := range texts {
 		for _, m := range placeholder.FindAllStringSubmatch(text, -1) {
-			if _, ok := t.Parameters[m[1]]; !ok && m[0][0] != '\\' {
+			if _, ok := sys.Parameters[m[1]]; !ok && m[0][0] != '\\' {
 				return fmt.Errorf("unknown parameter %s, write \\%s for plain text", m[0], m[0])
 			}
 		}

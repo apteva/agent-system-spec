@@ -3,12 +3,12 @@ import { isPair, isScalar, parseDocument, stringify, visit } from 'yaml'
 import localSchema from './schema/local.schema.json'
 import qualitySchema from './schema/quality.schema.json'
 import runtimeSchema from './schema/runtime.schema.json'
-import teamSchema from './schema/team.schema.json'
-import type { Agent, Answer, Check, Local, Parameter, Quality, Runtime, Scenario, Team } from './types'
+import systemSchema from './schema/system.schema.json'
+import type { Agent, Answer, Check, Local, Parameter, Quality, Runtime, Scenario, System } from './types'
 export * from './types'
 
 const ajv = new Ajv({ ownProperties: true, strict: false })
-const isTeam = ajv.compile<Team>(teamSchema)
+const isSystem = ajv.compile<System>(systemSchema)
 const isLocal = ajv.compile<Local>(localSchema)
 const isQuality = ajv.compile<Quality>(qualitySchema)
 const isRuntime = ajv.compile<Runtime>(runtimeSchema)
@@ -71,59 +71,59 @@ function schema(s: Record<string, unknown> | undefined, object: boolean) {
   }
 }
 
-export function parseTeam(source: string): Team {
-  const t = read(source, isTeam)
-  const agent = (k: string) => need(t.agents, k, 'agent')
+export function parseSystem(source: string): System {
+  const sys = read(source, isSystem)
+  const agent = (k: string) => need(sys.agents, k, 'agent')
   const text = (...list: (string | undefined)[]) => {
-    for (const s of list) for (const m of (s ?? '').matchAll(placeholder)) if (!m[0].startsWith('\\')) need(t.parameters, m[1], 'parameter')
+    for (const s of list) for (const m of (s ?? '').matchAll(placeholder)) if (!m[0].startsWith('\\')) need(sys.parameters, m[1], 'parameter')
   }
-  const budget = (b: Team['budget']) => fail(b && !b.cost_usd && !b.tokens, 'a budget needs cost_usd or tokens')
-  const skills = (list?: string[]) => list?.forEach(k => need(t.skills, k, 'skill'))
-  const count = Object.keys(t.agents).length
-  fail(!count, 'a team needs at least one agent')
-  fail(t.limits?.agents && count > t.limits.agents, 'limits.agents: the team already has more agents')
-  if (t.entry) agent(t.entry)
-  budget(t.budget)
-  t.required_extensions?.forEach(k => fail(!/^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$/.test(k), 'invalid extension name'))
-  for (const [k, p] of Object.entries(t.parameters ?? {})) {
+  const budget = (b: System['budget']) => fail(b && !b.cost_usd && !b.tokens, 'a budget needs cost_usd or tokens')
+  const skills = (list?: string[]) => list?.forEach(k => need(sys.skills, k, 'skill'))
+  const count = Object.keys(sys.agents).length
+  fail(!count, 'a system needs at least one agent')
+  fail(sys.limits?.agents && count > sys.limits.agents, 'limits.agents: the system already has more agents')
+  if (sys.entry) agent(sys.entry)
+  budget(sys.budget)
+  sys.required_extensions?.forEach(k => fail(!/^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$/.test(k), 'invalid extension name'))
+  for (const [k, p] of Object.entries(sys.parameters ?? {})) {
     fail(p.options?.some(o => !fits(p, o)) || (p.default != null && !accepts(p, p.default)), `parameters.${k}: wrong value`)
   }
-  for (const c of Object.values(t.capabilities ?? {})) {
+  for (const c of Object.values(sys.capabilities ?? {})) {
     for (const x of Object.values(c.tools ?? {})) { schema(x.input, true); schema(x.output, false) }
     for (const x of Object.values(c.events ?? {})) schema(x.payload, true)
   }
-  for (const x of Object.values(t.skills ?? {})) {
+  for (const x of Object.values(sys.skills ?? {})) {
     const web = x.source.startsWith('https://')
     fail(web ? /^https:\/\/$|[@ ]/.test(x.source) : /^\/|[\\:]/.test(x.source) || x.source.split('/').includes('..'), 'use a path inside the folder or an https address')
   }
-  for (const p of Object.values(t.templates ?? {})) { skills(p.skills); schema(p.result, true); text(p.instructions) }
-  for (const a of Object.values(t.agents)) {
-    if (a.template) need(t.templates, a.template, 'template')
+  for (const p of Object.values(sys.templates ?? {})) { skills(p.skills); schema(p.result, true); text(p.instructions) }
+  for (const a of Object.values(sys.agents)) {
+    if (a.template) need(sys.templates, a.template, 'template')
     else fail(!a.instructions, 'an agent needs instructions or a template')
-    a.capabilities?.forEach(k => need(t.capabilities, k, 'capability'))
+    a.capabilities?.forEach(k => need(sys.capabilities, k, 'capability'))
     for (const [k, p] of Object.entries(a.permissions ?? {})) {
       fail(!a.capabilities?.includes(k), `the agent does not have the capability ${k}`)
       const names = [...p.allow ?? [], ...p.ask ?? [], ...p.deny ?? []]
-      names.forEach(n => need(t.capabilities?.[k].tools, n, 'tool'))
+      names.forEach(n => need(sys.capabilities?.[k].tools, n, 'tool'))
       fail(new Set(names).size !== names.length, 'a tool has two rules')
     }
     Object.values(a.communication ?? {}).flat().forEach(agent)
     if (a.creation) {
       fail(a.creation.max < 1 || (!a.creation.templates?.length && !a.creation.any_instructions), 'creation needs max and templates or any_instructions')
-      a.creation.templates?.forEach(k => need(t.templates, k, 'template'))
+      a.creation.templates?.forEach(k => need(sys.templates, k, 'template'))
     }
     skills(a.skills); budget(a.budget); schema(a.result, true); text(a.instructions, a.description)
   }
   const bytes = (s?: string) => new TextEncoder().encode(s ?? '').length
-  for (const x of Object.values(t.triggers ?? {})) {
+  for (const x of Object.values(sys.triggers ?? {})) {
     agent(x.agent)
     fail(!x.schedule === !x.event, 'set either schedule or event')
     fail(bytes(x.message) > 8192 || bytes(x.title) > 200, 'the message or title is too long')
     text(x.message, x.title)
     if (x.event) {
-      need(t.capabilities, x.event.capability, 'capability')
+      need(sys.capabilities, x.event.capability, 'capability')
       fail(!x.event.names.length, 'name at least one event')
-      x.event.names.forEach(n => need(t.capabilities?.[x.event!.capability].events, n, 'event'))
+      x.event.names.forEach(n => need(sys.capabilities?.[x.event!.capability].events, n, 'event'))
       continue
     }
     const s = x.schedule!
@@ -136,14 +136,14 @@ export function parseTeam(source: string): Team {
     fail((s.every === 'week') !== Boolean(s.on?.length), 'a weekly schedule, and only that, lists its weekdays in on')
     fail(s.every === 'month' ? !(s.day && s.day <= 31) : s.day, 'a monthly schedule, and only that, has a day from 1 to 31')
   }
-  return t
+  return sys
 }
 
 /** One agent with the behavior of its template filled in. */
-export function resolveAgent(t: Team, key: string): Agent {
-  need(t.agents, key, 'agent')
-  const a = structuredClone(t.agents[key])
-  const p = a.template ? t.templates?.[a.template] : undefined
+export function resolveAgent(sys: System, key: string): Agent {
+  need(sys.agents, key, 'agent')
+  const a = structuredClone(sys.agents[key])
+  const p = a.template ? sys.templates?.[a.template] : undefined
   a.name ??= key
   if (p) {
     for (const k of ['description', 'instructions', 'model', 'effort', 'skills', 'result'] as const) {
@@ -154,10 +154,10 @@ export function resolveAgent(t: Team, key: string): Agent {
   return a
 }
 
-export function mayContact(t: Team, from: string, action: 'send' | 'request' | 'delegate', to: string): boolean {
-  if (from === to || !Object.hasOwn(t.agents, from)) return false
+export function mayContact(sys: System, from: string, action: 'send' | 'request' | 'delegate', to: string): boolean {
+  if (from === to || !Object.hasOwn(sys.agents, from)) return false
   if (to === owner) return action !== 'delegate'
-  return Object.hasOwn(t.agents, to) && !!t.agents[from].communication?.[action]?.includes(to)
+  return Object.hasOwn(sys.agents, to) && !!sys.agents[from].communication?.[action]?.includes(to)
 }
 
 export function parseLocal(source: string): Local {
@@ -180,9 +180,9 @@ export function parseRuntime(source: string): Runtime {
   return r
 }
 
-export function parseQuality(t: Team, source: string): Quality {
+export function parseQuality(sys: System, source: string): Quality {
   const q = read(source, isQuality)
-  Object.values(q.scenarios).forEach(s => scenario(t, s))
+  Object.values(q.scenarios).forEach(s => scenario(sys, s))
   for (const e of Object.values(q.evaluations ?? {})) {
     e.scenarios?.forEach(k => need(q.scenarios, k, 'scenario'))
     fail((e.repetitions ?? 0) > 20, 'at most 20 repetitions')
@@ -195,10 +195,10 @@ export function parseQuality(t: Team, source: string): Quality {
   return q
 }
 
-function scenario(t: Team, s: Scenario) {
-  const agent = (k: string) => need(t.agents, k, 'agent')
-  const tool = (c: string, k: string) => { need(t.capabilities, c, 'capability'); need(t.capabilities![c].tools, k, 'tool') }
-  const anyTool = (k: string) => fail(!Object.values(t.capabilities ?? {}).some(c => c.tools && Object.hasOwn(c.tools, k)), 'unknown tool ' + k)
+function scenario(sys: System, s: Scenario) {
+  const agent = (k: string) => need(sys.agents, k, 'agent')
+  const tool = (c: string, k: string) => { need(sys.capabilities, c, 'capability'); need(sys.capabilities![c].tools, k, 'tool') }
+  const anyTool = (k: string) => fail(!Object.values(sys.capabilities ?? {}).some(c => c.tools && Object.hasOwn(c.tools, k)), 'unknown tool ' + k)
   const one = (x: object, what: string) => fail(Object.keys(x).length !== 1, `${what} has exactly one field`)
   const check = (c: Check) => {
     one(c, 'a check')
@@ -214,15 +214,15 @@ function scenario(t: Team, s: Scenario) {
     if (x.answer) agent(x.answer.to)
     if (x.stop ?? x.start) agent((x.stop ?? x.start)!)
     if (x.approve ?? x.reject) anyTool((x.approve ?? x.reject)!)
-    if (x.trigger) need(t.triggers, x.trigger, 'trigger')
-    if (x.event) { need(t.capabilities, x.event.capability, 'capability'); need(t.capabilities![x.event.capability].events, x.event.name, 'event') }
+    if (x.trigger) need(sys.triggers, x.trigger, 'trigger')
+    if (x.event) { need(sys.capabilities, x.event.capability, 'capability'); need(sys.capabilities![x.event.capability].events, x.event.name, 'event') }
     if (x.await) { check(x.await); fail(x.await.not_called || x.await.not_received, 'await something that happens') }
   }
   for (const [c, tools] of Object.entries(s.tools ?? {})) for (const [k, answers] of Object.entries(tools)) {
     tool(c, k)
     answers.forEach((a: Answer) => {
       fail((a.returns != null) === !!a.fails, 'set either returns or fails')
-      const output = t.capabilities![c].tools![k].output
+      const output = sys.capabilities![c].tools![k].output
       fail(a.returns != null && output && !ajv.validate(output, a.returns), 'the answer does not fit the output of the tool')
     })
   }
@@ -239,4 +239,4 @@ function scenario(t: Team, s: Scenario) {
   s.expect.forEach(check)
 }
 
-export const serialize = (doc: Team | Local | Quality | Runtime) => stringify(doc, { aliasDuplicateObjects: false })
+export const serialize = (doc: System | Local | Quality | Runtime) => stringify(doc, { aliasDuplicateObjects: false })

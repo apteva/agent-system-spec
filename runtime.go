@@ -1,4 +1,4 @@
-package agentteam
+package agentsystem
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Features that a team can need. SPEC.md says what each one means.
+// Features that a system can need. SPEC.md says what each one means.
 var Features = []string{
 	"send", "request", "delegate", "contact_rules", "offline_delivery", "owner_messages", "loop_limit",
 	"tools", "tool_deny", "tool_ask", "work_status", "results", "schedules", "events",
@@ -15,7 +15,7 @@ var Features = []string{
 }
 
 // Safeguards protect people. A runtime must meet them exactly, or the person
-// who installs the team must accept the difference.
+// who installs the system must accept the difference.
 var Safeguards = []string{"contact_rules", "tool_deny", "tool_ask", "budget_tokens", "budget_cost", "loop_limit"}
 
 const (
@@ -26,7 +26,7 @@ const (
 
 // Runtime states what one runtime supports. The conformance tests check it.
 type Runtime struct {
-	APIVersion string `json:"apiVersion" yaml:"apiVersion" enum:"agentteam/v1alpha1"`
+	APIVersion string `json:"apiVersion" yaml:"apiVersion" enum:"agent-system-spec/v1alpha1"`
 	Kind       string `json:"kind" yaml:"kind" enum:"Runtime"`
 	Name       string `json:"name" yaml:"name"`
 	// Tested is the version of the runtime that the statement is about.
@@ -65,15 +65,15 @@ func (r Runtime) Support(feature string) Support {
 	return Support{Level: None, Note: "not listed by the runtime"}
 }
 
-// Needs lists the features that a team uses, each with where it is used first.
-func (t Team) Needs() map[string]string {
+// Needs lists the features that a system uses, each with where it is used first.
+func (sys System) Needs() map[string]string {
 	needs := map[string]string{"owner_messages": "every agent"}
 	need := func(feature, where string) {
 		if _, ok := needs[feature]; !ok {
 			needs[feature] = where
 		}
 	}
-	if len(t.Agents) > 1 {
+	if len(sys.Agents) > 1 {
 		need("contact_rules", "agents")
 	}
 	budget := func(b *Budget, where string) {
@@ -84,9 +84,9 @@ func (t Team) Needs() map[string]string {
 			need("budget_cost", where)
 		}
 	}
-	budget(t.Budget, "budget")
-	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
-		a, where := t.Agent(k), "agents."+k
+	budget(sys.Budget, "budget")
+	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
+		a, where := sys.Agent(k), "agents."+k
 		if c := a.Communication; c != nil {
 			for feature, to := range map[string][]string{"send": c.Send, "request": c.Request, "delegate": c.Delegate} {
 				if len(to) > 0 {
@@ -103,8 +103,8 @@ func (t Team) Needs() map[string]string {
 			need("tools", where)
 		}
 		for _, c := range a.Capabilities {
-			for tool := range t.Capabilities[c].Tools {
-				switch t.Effect(k, c, tool) {
+			for tool := range sys.Capabilities[c].Tools {
+				switch sys.Effect(k, c, tool) {
 				case "deny":
 					need("tool_deny", where)
 				case "ask":
@@ -135,20 +135,20 @@ func (t Team) Needs() map[string]string {
 		}
 		budget(a.Budget, where)
 	}
-	for _, k := range slices.Sorted(maps.Keys(t.Triggers)) {
-		if t.Triggers[k].Schedule != nil {
+	for _, k := range slices.Sorted(maps.Keys(sys.Triggers)) {
+		if sys.Triggers[k].Schedule != nil {
 			need("schedules", "triggers."+k)
 		} else {
 			need("events", "triggers."+k)
 		}
-		if t.Triggers[k].Title != "" {
+		if sys.Triggers[k].Title != "" {
 			need("work_status", "triggers."+k)
 		}
 	}
 	return needs
 }
 
-// Finding is a difference between what a team needs and what a runtime does.
+// Finding is a difference between what a system needs and what a runtime does.
 type Finding struct {
 	Feature string `json:"feature"`
 	Level   string `json:"level"`
@@ -166,11 +166,11 @@ func (f Finding) String() string {
 	return fmt.Sprintf("%s: %s (%s, used by %s): %s", word, f.Feature, f.Level, f.Where, f.Note)
 }
 
-// Compare finds what a runtime cannot do for a team. Missing features always
+// Compare finds what a runtime cannot do for a system. Missing features always
 // block. An approximate safeguard blocks until the local file accepts it.
-func (r Runtime) Compare(t Team, l Local) []Finding {
+func (r Runtime) Compare(sys System, l Local) []Finding {
 	var out []Finding
-	needs := t.Needs()
+	needs := sys.Needs()
 	for _, k := range Features {
 		where, needed := needs[k]
 		s := r.Support(k)
@@ -180,7 +180,7 @@ func (r Runtime) Compare(t Team, l Local) []Finding {
 		accepted := s.Level == Approximate && (!slices.Contains(Safeguards, k) || slices.Contains(l.Accept, k))
 		out = append(out, Finding{Feature: k, Level: s.Level, Where: where, Note: s.Note, Blocks: !accepted})
 	}
-	for _, k := range t.RequiredExtensions {
+	for _, k := range sys.RequiredExtensions {
 		if !slices.Contains(r.Extensions, k) {
 			out = append(out, Finding{Feature: "extension " + k, Level: None, Where: "required_extensions", Note: "the runtime does not understand it", Blocks: true})
 		}
@@ -199,7 +199,7 @@ func Blocked(findings []Finding) error {
 	if len(lines) == 0 {
 		return nil
 	}
-	return fmt.Errorf("this team cannot be deployed here:\n%s", strings.Join(lines, "\n"))
+	return fmt.Errorf("this system cannot be deployed here:\n%s", strings.Join(lines, "\n"))
 }
 
 // Rules names the feature that each rule of SPEC.md belongs to.

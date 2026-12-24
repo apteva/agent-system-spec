@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 // Turn is what one turn of an agent produced.
@@ -104,12 +104,12 @@ type state struct {
 	LastRun  map[string]time.Time `json:"last_run"`
 }
 
-// Bridge runs the communication of one team.
+// Bridge runs the communication of one system.
 type Bridge struct {
-	team team.Team
-	host Host
-	file string
-	now  func() time.Time
+	system spec.System
+	host   Host
+	file   string
+	now    func() time.Time
 	// limit is how many messages one chain may have before the owner is asked.
 	limit int
 
@@ -122,8 +122,8 @@ type Bridge struct {
 }
 
 // New reads the saved state, if there is one.
-func New(t team.Team, host Host, file string) (*Bridge, error) {
-	b := &Bridge{team: t, host: host, file: file, now: time.Now, limit: 50, current: map[string]*Message{}, wake: map[string]chan struct{}{}}
+func New(sys spec.System, host Host, file string) (*Bridge, error) {
+	b := &Bridge{system: sys, host: host, file: file, now: time.Now, limit: 50, current: map[string]*Message{}, wake: map[string]chan struct{}{}}
 	raw, err := os.ReadFile(file)
 	if err == nil {
 		err = json.Unmarshal(raw, &b.s)
@@ -134,7 +134,7 @@ func New(t team.Team, host Host, file string) (*Bridge, error) {
 	if b.s.Key == "" {
 		b.s = state{Key: rand.Text(), Stopped: map[string]bool{}, Chains: map[string]int{}, Tokens: map[string]int{}, Extra: map[string]bool{}, LastRun: map[string]time.Time{}}
 	}
-	for k := range t.Agents {
+	for k := range sys.Agents {
 		b.wake[k] = make(chan struct{}, 1)
 	}
 	return b, b.save()
@@ -151,7 +151,7 @@ func (b *Bridge) Token(agent string) string {
 func (b *Bridge) Run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	b.stop = cancel
-	for k := range b.team.Agents {
+	for k := range b.system.Agents {
 		b.wg.Add(1)
 		go func() { defer b.wg.Done(); b.serve(ctx, k) }()
 	}
@@ -220,7 +220,7 @@ func (b *Bridge) add(m *Message) error {
 	if !seen {
 		left = b.limit
 	}
-	_, fromAgent := b.team.Agents[m.From]
+	_, fromAgent := b.system.Agents[m.From]
 	if left--; left < 0 && fromAgent {
 		m.Held = true
 		if left == -1 {
@@ -240,10 +240,10 @@ func (b *Bridge) add(m *Message) error {
 func (b *Bridge) Message(agent, text string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.team.Agents[agent]; !ok {
+	if _, ok := b.system.Agents[agent]; !ok {
 		return fmt.Errorf("unknown agent %q", agent)
 	}
-	return b.add(&Message{From: team.Owner, To: agent, Kind: Send, Text: text})
+	return b.add(&Message{From: spec.Owner, To: agent, Kind: Send, Text: text})
 }
 
 // Reply answers the oldest open question of an agent.
@@ -277,13 +277,13 @@ func (b *Bridge) Reply(agent, text string) error {
 		return b.save()
 	case q.Period != "":
 		b.s.Extra[q.Period] = yes
-		for k := range b.team.Agents {
+		for k := range b.system.Agents {
 			b.poke(k)
 		}
 		return b.save()
 	}
 	c := b.find(q.Cause)
-	m := &Message{From: team.Owner, To: agent, Kind: Answer, Text: text, Cause: q.Cause}
+	m := &Message{From: spec.Owner, To: agent, Kind: Answer, Text: text, Cause: q.Cause}
 	if c != nil {
 		m.Chain = c.Chain
 	}
@@ -294,7 +294,7 @@ func (b *Bridge) Reply(agent, text string) error {
 func (b *Bridge) SetStopped(agent string, stopped bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.team.Agents[agent]; !ok {
+	if _, ok := b.system.Agents[agent]; !ok {
 		return fmt.Errorf("unknown agent %q", agent)
 	}
 	b.s.Stopped[agent] = stopped
@@ -334,7 +334,7 @@ func (b *Bridge) Trigger(name string) error {
 	return b.trigger(name)
 }
 func (b *Bridge) trigger(name string) error {
-	x, ok := b.team.Triggers[name]
+	x, ok := b.system.Triggers[name]
 	if !ok {
 		return fmt.Errorf("unknown trigger %q", name)
 	}
@@ -354,8 +354,8 @@ func (b *Bridge) runSchedules() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	for _, k := range slices.Sorted(maps.Keys(b.team.Triggers)) {
-		x := b.team.Triggers[k]
+	for _, k := range slices.Sorted(maps.Keys(b.system.Triggers)) {
+		x := b.system.Triggers[k]
 		if x.Schedule == nil {
 			continue
 		}
@@ -376,7 +376,7 @@ func (b *Bridge) runSchedules() {
 // spent returns the scopes whose budget is used up, asking the owner once.
 func (b *Bridge) spent(agent string) bool {
 	over := false
-	check := func(scope string, budget *team.Budget) {
+	check := func(scope string, budget *spec.Budget) {
 		if budget == nil || budget.Tokens == 0 {
 			return
 		}
@@ -392,12 +392,12 @@ func (b *Bridge) spent(agent string) bool {
 			_ = b.save()
 		}
 	}
-	check(agent, b.team.Agents[agent].Budget)
-	check("", b.team.Budget)
+	check(agent, b.system.Agents[agent].Budget)
+	check("", b.system.Budget)
 	return over
 }
 
-func (b *Bridge) period(scope string, budget *team.Budget) string {
+func (b *Bridge) period(scope string, budget *spec.Budget) string {
 	layout := "2006-01-02"
 	if budget.Period == "month" {
 		layout = "2006-01"
@@ -481,7 +481,7 @@ func (b *Bridge) finish(agent string, m *Message, turn Turn, failed error) {
 	topic := b.current[agent]
 	delete(b.current, agent)
 	m.Delivered = true
-	for scope, budget := range map[string]*team.Budget{agent: b.team.Agents[agent].Budget, "": b.team.Budget} {
+	for scope, budget := range map[string]*spec.Budget{agent: b.system.Agents[agent].Budget, "": b.system.Budget} {
 		if budget != nil {
 			b.s.Tokens[b.period(scope, budget)] += turn.Tokens
 		}
@@ -505,7 +505,7 @@ func (b *Bridge) finish(agent string, m *Message, turn Turn, failed error) {
 			break
 		}
 		_ = b.add(&Message{From: agent, To: topic.From, Kind: Answer, Text: text, Replies: topic.ID, Chain: topic.Chain})
-	case topic.From == team.Owner || topic.From == schedule && topic.Kind == Send:
+	case topic.From == spec.Owner || topic.From == schedule && topic.Kind == Send:
 		if text != "" {
 			b.s.Said = append(b.s.Said, &Said{Agent: agent, Text: text})
 		}
@@ -520,7 +520,7 @@ func (b *Bridge) finish(agent string, m *Message, turn Turn, failed error) {
 // render is what the agent reads.
 func (b *Bridge) render(m *Message) string {
 	switch {
-	case m.Kind == Answer && m.From == team.Owner:
+	case m.Kind == Answer && m.From == spec.Owner:
 		return "The owner answers your question:\n\n" + m.Text
 	case m.Kind == Answer:
 		q, status := b.find(m.Replies), "answered"
@@ -536,7 +536,7 @@ func (b *Bridge) render(m *Message) string {
 			s += "\n\nData: " + string(raw)
 		}
 		return s
-	case m.Kind == Notice || m.From == team.Owner:
+	case m.Kind == Notice || m.From == spec.Owner:
 		return m.Text
 	case m.Status == "":
 		return fmt.Sprintf("Message from %s. It needs no answer.\n\n%s", strings.TrimPrefix(m.From, "@"), m.Text)

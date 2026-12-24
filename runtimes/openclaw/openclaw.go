@@ -1,4 +1,4 @@
-// Package openclaw runs a team on OpenClaw.
+// Package openclaw runs a system on OpenClaw.
 package openclaw
 
 import (
@@ -11,16 +11,16 @@ import (
 	"slices"
 	"strings"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 //go:embed runtime.yaml guard client.mjs
 var files embed.FS
 
 // Runtime says what this adapter supports.
-func Runtime() team.Runtime {
+func Runtime() spec.Runtime {
 	b, _ := files.ReadFile("runtime.yaml")
-	r, err := team.ParseRuntime(b)
+	r, err := spec.ParseRuntime(b)
 	if err != nil {
 		panic(err)
 	}
@@ -31,14 +31,14 @@ type obj = map[string]any
 
 // Build returns the files for an OpenClaw state folder. Secrets stay in the
 // environment variables that the local file names.
-func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
-	if err := team.Blocked(Runtime().Compare(t, l)); err != nil {
+func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error) {
+	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
 	out := map[string][]byte{}
 	servers, providers, entries, rules := obj{}, obj{}, obj{}, obj{}
-	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
-		b, c := l.Capabilities[k], t.Capabilities[k]
+	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
+		b, c := l.Capabilities[k], sys.Capabilities[k]
 		if b.MCP == nil {
 			return nil, fmt.Errorf("capabilities.%s: OpenClaw needs an MCP server", k)
 		}
@@ -65,12 +65,12 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 		}
 		servers[k] = s
 	}
-	names := slices.Sorted(maps.Keys(t.Agents))
+	names := slices.Sorted(maps.Keys(sys.Agents))
 	for i, k := range names {
-		a := t.Agent(k)
+		a := sys.Agent(k)
 		name := a.Model
 		if name == "" {
-			name = team.DefaultModel
+			name = spec.DefaultModel
 		}
 		m, ok := l.Models[name]
 		if !ok {
@@ -90,7 +90,7 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 				p["models"] = append(list, obj{"id": m.Model, "name": m.Model, "input": []string{"text"}, "contextWindow": 200000, "maxTokens": 8000})
 			}
 		}
-		var c team.Communication
+		var c spec.Communication
 		if a.Communication != nil {
 			c = *a.Communication
 		}
@@ -99,13 +99,13 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 		workers = list(slices.Compact(workers))
 		allow, open, tools := []string{"sessions_send", "sessions_spawn", "sessions_yield"}, []string{}, obj{}
 		for _, cap := range a.Capabilities {
-			if len(t.Capabilities[cap].Tools) == 0 {
+			if len(sys.Capabilities[cap].Tools) == 0 {
 				open = append(open, cap)
 				allow = append(allow, cap+"__*")
 			}
-			for name := range t.Capabilities[cap].Tools {
+			for name := range sys.Capabilities[cap].Tools {
 				full := cap + "__" + l.ToolName(cap, name)
-				tools[full] = t.Effect(k, cap, name)
+				tools[full] = sys.Effect(k, cap, name)
 				if tools[full] != "deny" {
 					allow = append(allow, full)
 				}
@@ -125,11 +125,11 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 		if a.Description != "" {
 			entry["description"] = a.Description
 		}
-		if k == t.Entry || t.Entry == "" && i == 0 {
+		if k == sys.Entry || sys.Entry == "" && i == 0 {
 			entry["default"] = true
 		}
 		entries[k] = entry
-		out[path.Join("workspace", k, "AGENTS.md")] = []byte(instructions(t, k) + "\n")
+		out[path.Join("workspace", k, "AGENTS.md")] = []byte(instructions(sys, k) + "\n")
 	}
 	guard, err := files.ReadDir("guard")
 	if err != nil {
@@ -145,7 +145,7 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 		"agents":  obj{"defaults": obj{"skipBootstrap": true, "heartbeat": obj{"every": "0m"}}, "entries": entries},
 		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
 		"mcp":     obj{"servers": servers},
-		"plugins": obj{"allow": []string{"team-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"team-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
+		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
 	}
 	if len(providers) > 0 {
 		config["models"] = obj{"providers": providers}
@@ -159,8 +159,8 @@ func Build(t team.Team, l team.Local, dir string) (map[string][]byte, error) {
 func list(s []string) []string { return append([]string{}, s...) }
 
 // instructions tells an agent whom it can contact with which tool.
-func instructions(t team.Team, k string) string {
-	a := t.Agent(k)
+func instructions(sys spec.System, k string) string {
+	a := sys.Agent(k)
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(a.Instructions))
 	c := a.Communication
@@ -168,7 +168,7 @@ func instructions(t team.Team, k string) string {
 		b.WriteString("\n\n## Your team\n")
 		people := func(names []string, how string) {
 			for _, n := range names {
-				x := t.Agent(n)
+				x := sys.Agent(n)
 				fmt.Fprintf(&b, "\n- %s (`%s`): %s%s", x.Name, n, how, map[bool]string{true: "", false: " " + x.Description}[x.Description == ""])
 			}
 		}

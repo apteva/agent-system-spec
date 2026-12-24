@@ -42,7 +42,7 @@ func (m *model) forward(w http.ResponseWriter, r *http.Request, raw []byte, in c
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+m.real.Key)
-	req.Header.Set("User-Agent", "agent-team-test/0.1")
+	req.Header.Set("User-Agent", "agent-system-spec/0.1")
 	if h := m.real.SessionHeader; h != "" {
 		req.Header.Set(h, m.session+"-"+cmp.Or(agent, "other"))
 	}

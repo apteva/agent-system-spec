@@ -1,5 +1,5 @@
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Tools
 entry: clerk
 agents:

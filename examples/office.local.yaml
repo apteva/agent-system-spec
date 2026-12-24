@@ -1,5 +1,5 @@
-# What the names in office.team.yaml mean on one computer.
-apiVersion: agentteam/v1alpha1
+# What the names in office.system.yaml mean on one computer.
+apiVersion: agent-system-spec/v1alpha1
 kind: Local
 parameters:
   company: Example Ltd

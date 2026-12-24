@@ -35,7 +35,7 @@ data: [DONE]
 			m := &model{real: &Real{upstream.URL + "/v1/", "big", "secret", "X-Session"}, session: "run", received: map[string][]string{}, offered: map[string][]string{}}
 			w := httptest.NewRecorder()
 			m.ServeHTTP(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(
-				`{"model":"scripted","top_p":0.5,"messages":[{"role":"system","content":"[agent desk of the test team]"},{"role":"user","content":"Hello"}],"tools":[{"function":{"name":"read"}}]}`)))
+				`{"model":"scripted","top_p":0.5,"messages":[{"role":"system","content":"[agent desk of the test system]"},{"role":"user","content":"Hello"}],"tools":[{"function":{"name":"read"}}]}`)))
 			if w.Body.String() != body || !m.saw("desk", "Hello") || m.tokens != 42 || !strings.Contains(m.log.String(), `desk did: read {"path":"a.md"}`) || !strings.Contains(m.log.String(), "desk said: I look") {
 				t.Fatal(w.Body.String(), m.tokens, m.log.String())
 			}

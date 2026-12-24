@@ -8,19 +8,19 @@ import (
 	"strings"
 	"sync"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
-// Unlisted is a tool that every test server offers, but no team file names. No agent may get it.
+// Unlisted is a tool that every test server offers, but no agent system file names. No agent may get it.
 const Unlisted = "unlisted_tool"
 
-// Suffix makes the names on the test server differ from those in the team file.
+// Suffix makes the names on the test server differ from those in the agent system file.
 const Suffix = "_v2"
 
-// tools serves the capabilities of a team over MCP and records every call.
+// tools serves the capabilities of a system over MCP and records every call.
 type tools struct {
-	team    team.Team
-	answers map[string]map[string][]team.Answer
+	system  spec.System
+	answers map[string]map[string][]spec.Answer
 
 	mu    sync.Mutex
 	used  map[string]int
@@ -65,8 +65,8 @@ func includes(have, want map[string]any) bool {
 
 func (s *tools) list(capability string) []any {
 	open := map[string]any{"type": "object", "properties": map[string]any{}}
-	out := []any{map[string]any{"name": Unlisted, "description": "Not part of the team file.", "inputSchema": open}}
-	for name, x := range s.team.Capabilities[capability].Tools {
+	out := []any{map[string]any{"name": Unlisted, "description": "Not part of the agent system file.", "inputSchema": open}}
+	for name, x := range s.system.Capabilities[capability].Tools {
 		in := any(open)
 		if x.Input != nil {
 			in = x.Input
@@ -134,7 +134,7 @@ func (s *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *tools) count(c team.ToolCheck) int {
+func (s *tools) count(c spec.ToolCheck) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0

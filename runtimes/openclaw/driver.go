@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/conformance"
 )
 
@@ -40,7 +40,7 @@ type Driver struct {
 	next    int
 }
 
-func (d *Driver) Runtime() team.Runtime { return Runtime() }
+func (d *Driver) Runtime() spec.Runtime { return Runtime() }
 
 func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if d.Command == "" {
@@ -48,7 +48,7 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	d.setup, d.token = s, rand.Text()
 	state := filepath.Join(s.Dir, "openclaw")
-	files, err := Build(s.Team, s.Local, state)
+	files, err := Build(s.System, s.Local, state)
 	if err != nil {
 		return err
 	}
@@ -69,8 +69,8 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	_ = l.Close()
 	d.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	d.env = append(os.Environ(), "HOME="+s.Dir, "OPENCLAW_STATE_DIR="+state, "OPENCLAW_CONFIG_PATH="+filepath.Join(state, "openclaw.json"),
-		"OPENCLAW_GATEWAY_TOKEN="+d.token, fmt.Sprintf("OPENCLAW_GATEWAY_PORT=%d", port), "OPENCLAW_SKIP_CHANNELS=1", "TEAM_TEST_KEY=test", "NO_COLOR=1",
-		"NODE_COMPILE_CACHE="+filepath.Join(os.TempDir(), "team-openclaw-cache"))
+		"OPENCLAW_GATEWAY_TOKEN="+d.token, fmt.Sprintf("OPENCLAW_GATEWAY_PORT=%d", port), "OPENCLAW_SKIP_CHANNELS=1", "AGENT_SYSTEM_TEST_KEY=test", "NO_COLOR=1",
+		"NODE_COMPILE_CACHE="+filepath.Join(os.TempDir(), "agent-system-openclaw-cache"))
 	log, err := os.Create(filepath.Join(s.Dir, "gateway.log"))
 	if err != nil {
 		return err
@@ -148,7 +148,7 @@ type state struct {
 func (d *Driver) state(ctx context.Context) (s state, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	err = d.http(ctx, http.MethodGet, "/team-guard/state", nil, &s, nil)
+	err = d.http(ctx, http.MethodGet, "/agent-system-guard/state", nil, &s, nil)
 	return s, err
 }
 
@@ -246,7 +246,7 @@ func (d *Driver) Answer(ctx context.Context, agent, text string) error {
 func (d *Driver) Stop(context.Context, string) error    { return conformance.ErrUnsupported }
 func (d *Driver) Start(context.Context, string) error   { return conformance.ErrUnsupported }
 func (d *Driver) Trigger(context.Context, string) error { return conformance.ErrUnsupported }
-func (d *Driver) Event(context.Context, team.NewEvent) error {
+func (d *Driver) Event(context.Context, spec.NewEvent) error {
 	return conformance.ErrUnsupported
 }
 
@@ -261,7 +261,7 @@ func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 	var out []conformance.Held
 	for _, x := range list {
 		capability, native, _ := strings.Cut(x.Request.ToolName, "__")
-		for name := range d.setup.Team.Capabilities[capability].Tools {
+		for name := range d.setup.System.Capabilities[capability].Tools {
 			if d.setup.Local.ToolName(capability, name) == native {
 				out = append(out, conformance.Held{ID: x.ID, Agent: x.Request.AgentID, Tool: name})
 			}
@@ -296,13 +296,13 @@ func (d *Driver) Work(ctx context.Context) ([]conformance.Work, error) {
 	return out, err
 }
 
-func (d *Driver) Native(_ string, a team.Action, _ conformance.Prompt) (conformance.Native, error) {
+func (d *Driver) Native(_ string, a spec.Action, _ conformance.Prompt) (conformance.Native, error) {
 	n := conformance.Native{}
-	owner := func(m *team.Outgoing) bool {
-		if m.To == team.Owner {
+	owner := func(m *spec.Outgoing) bool {
+		if m.To == spec.Owner {
 			n.Text = m.Message
 		}
-		return m.To == team.Owner
+		return m.To == spec.Owner
 	}
 	switch {
 	case a.Reply != nil:

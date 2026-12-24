@@ -1,4 +1,4 @@
-apiVersion: agentteam/v1alpha1
+apiVersion: agent-system-spec/v1alpha1
 kind: Runtime
 name: Apteva
 tested: Apteva 0.100.51 with the changes for the next release
@@ -14,7 +14,7 @@ features:
   schedules: {level: exact}
   budget_tokens: {level: exact, note: "A turn that already runs is finished. Up to 0.100.51, a message can still get through for a moment."}
   loop_limit: {level: exact, note: "200 messages in an hour, then the owner is asked."}
-  tools: {level: exact, note: "Apps and connections. An MCP server becomes a connection, and the team file must list its tools."}
+  tools: {level: exact, note: "Apps and connections. An MCP server becomes a connection, and the agent system file must list its tools."}
   tool_deny: {level: exact}
   tool_ask: {level: exact}
   models: {level: exact}

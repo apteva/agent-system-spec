@@ -1,4 +1,4 @@
-package agentteam
+package agentsystem
 
 import (
 	"errors"
@@ -7,10 +7,10 @@ import (
 	"slices"
 )
 
-// Local says what the names in a team mean on one installation. It holds no
+// Local says what the names in a system mean on one installation. It holds no
 // secrets, only the names of environment variables that hold them.
 type Local struct {
-	APIVersion   string             `json:"apiVersion" yaml:"apiVersion" enum:"agentteam/v1alpha1"`
+	APIVersion   string             `json:"apiVersion" yaml:"apiVersion" enum:"agent-system-spec/v1alpha1"`
 	Kind         string             `json:"kind" yaml:"kind" enum:"Local"`
 	Parameters   map[string]any     `json:"parameters,omitempty" yaml:"parameters,omitempty"`
 	Models       map[string]Model   `json:"models,omitempty" yaml:"models,omitempty"`
@@ -37,7 +37,7 @@ type Binding struct {
 	MCP *MCP `json:"mcp,omitempty" yaml:"mcp,omitempty"`
 	// Native is read by the runtime, for example the name of an installed app.
 	Native map[string]any `json:"native,omitempty" yaml:"native,omitempty"`
-	// Tools maps names of the team file to other names on this installation.
+	// Tools maps names of the agent system file to other names on this installation.
 	Tools map[string]string `json:"tools,omitempty" yaml:"tools,omitempty"`
 }
 type MCP struct {
@@ -50,7 +50,7 @@ type MCP struct {
 	TokenEnv string `json:"token_env,omitempty" yaml:"token_env,omitempty"`
 }
 
-// ParseLocal reads a local file. Resolve checks it against a team.
+// ParseLocal reads a local file. Resolve checks it against a system.
 func ParseLocal(data []byte) (Local, error) {
 	var l Local
 	if err := decode(data, &l); err != nil {
@@ -80,34 +80,34 @@ func (l Local) ToolName(capability, tool string) string {
 	return tool
 }
 
-// Resolve checks that a local file fits a team, and returns the team with its
-// parameters filled in. A deployment starts from this team.
-func (t Team) Resolve(l Local) (Team, error) {
+// Resolve checks that a local file fits a system, and returns the system with its
+// parameters filled in. A deployment starts from this system.
+func (sys System) Resolve(l Local) (System, error) {
 	values := map[string]any{}
 	var problems []error
 	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 	for _, k := range slices.Sorted(maps.Keys(l.Parameters)) {
-		p, ok := t.Parameters[k]
+		p, ok := sys.Parameters[k]
 		if !ok {
-			add("the team has no parameter %q", k)
+			add("the system has no parameter %q", k)
 		} else if err := p.accepts(l.Parameters[k]); err != nil {
 			add("parameter %s: %w", k, err)
 		}
 		values[k] = l.Parameters[k]
 	}
-	for _, k := range slices.Sorted(maps.Keys(t.Parameters)) {
+	for _, k := range slices.Sorted(maps.Keys(sys.Parameters)) {
 		if _, ok := values[k]; ok {
 			continue
 		}
-		if t.Parameters[k].Default == nil {
+		if sys.Parameters[k].Default == nil {
 			add("set the parameter %s", k)
 		}
-		values[k] = t.Parameters[k].Default
+		values[k] = sys.Parameters[k].Default
 	}
 	for _, k := range slices.Sorted(maps.Keys(l.Capabilities)) {
-		c, ok := t.Capabilities[k]
+		c, ok := sys.Capabilities[k]
 		if !ok {
-			add("the team has no capability %q", k)
+			add("the system has no capability %q", k)
 		}
 		for tool := range l.Capabilities[k].Tools {
 			if _, ok := c.Tools[tool]; !ok {
@@ -115,14 +115,14 @@ func (t Team) Resolve(l Local) (Team, error) {
 			}
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
+	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
 		if _, ok := l.Capabilities[k]; !ok {
 			add("connect the capability %s", k)
 		}
 	}
 	models := map[string]bool{}
-	for k := range t.Agents {
-		if m := t.Agent(k).Model; m != "" {
+	for k := range sys.Agents {
+		if m := sys.Agent(k).Model; m != "" {
 			models[m] = true
 		}
 	}
@@ -132,10 +132,10 @@ func (t Team) Resolve(l Local) (Team, error) {
 		}
 	}
 	if err := errors.Join(problems...); err != nil {
-		return t, err
+		return sys, err
 	}
-	out := t
-	out.Agents, out.Templates, out.Triggers = maps.Clone(t.Agents), maps.Clone(t.Templates), maps.Clone(t.Triggers)
+	out := sys
+	out.Agents, out.Templates, out.Triggers = maps.Clone(sys.Agents), maps.Clone(sys.Templates), maps.Clone(sys.Triggers)
 	for k, a := range out.Agents {
 		a.Instructions, a.Description = fill(a.Instructions, values), fill(a.Description, values)
 		out.Agents[k] = a

@@ -1,11 +1,11 @@
-# Agent team format
+# Agent System Spec
 
-A file format for a team of agents that works over time, independent of the runtime that runs it. One file holds the agents, whom they may contact, what they may use, what starts them and what they may spend.
+The Open Agent System Specification is a file format for agents that work together over time, independent of the runtime that runs them. One file holds the agents, whom they may contact, what they may use, what starts them and what they may spend.
 
-> Early draft. The name is a working title, and anything may still change.
+> Early draft. Anything may still change.
 
 - [SPEC.md](SPEC.md): the format and the behavior that every runtime must follow
-- [examples](examples): a minimal team, an office and a customer desk that uses every part
+- [examples](examples): a minimal system, an office and a customer desk that uses every part
 - [conformance](conformance): tests that any runtime can run
 - [runtimes](runtimes): adapters, each with a statement of what it supports
 - [bridge](bridge): messages, work, schedules and budgets for runtimes that have none between agents
@@ -17,11 +17,11 @@ A file format for a team of agents that works over time, independent of the runt
 | Schedules and token budgets | no | with the bridge | yes |
 | Questions to the owner stay open | no | with the bridge | yes |
 
-None of the adapters supports event triggers, cost budgets, skills or adding agents yet. `team compare` says so before a deployment.
+None of the adapters supports event triggers, cost budgets, skills or adding agents yet. `agent-system compare` says so before a deployment.
 
 ```yaml
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Office
 agents:
   manager:
@@ -41,10 +41,10 @@ capabilities:
 ## Command line
 
 ```sh
-go run ./cmd/team check examples/office.team.yaml examples/office.quality.yaml
-go run ./cmd/team compare examples/office.team.yaml examples/office.local.yaml runtimes/openclaw/runtime.yaml
-go run ./cmd/team test -runtime openclaw                                   # the specification
-go run ./cmd/team test -runtime openclaw examples/office.team.yaml         # one team
+go run ./cmd/agent-system check examples/office.system.yaml examples/office.quality.yaml
+go run ./cmd/agent-system compare examples/office.system.yaml examples/office.local.yaml runtimes/openclaw/runtime.yaml
+go run ./cmd/agent-system test -runtime openclaw                               # the specification
+go run ./cmd/agent-system test -runtime openclaw examples/office.system.yaml   # one system
 ```
 
 `-runtime` is `openclaw`, `hermes` or `apteva`. The tests start their own copy of the runtime in a new folder and need no model and no account. Name its program with `-command` if it is not on the path. On a busy computer, add `-slow 3`.
@@ -52,10 +52,10 @@ go run ./cmd/team test -runtime openclaw examples/office.team.yaml         # one
 To let a real model decide instead of the script, name one that speaks the OpenAI chat completions protocol. The tools still give made-up answers. The key stays in the test kit, the runtime never gets it:
 
 ```sh
-TEAM_MODEL_KEY=... go run ./cmd/team test -runtime openclaw -model NAME -model-url https://example.com/v1 -slow 4 examples/office.team.yaml
+AGENT_SYSTEM_MODEL_KEY=... go run ./cmd/agent-system test -runtime openclaw -model NAME -model-url https://example.com/v1 -slow 4 examples/office.system.yaml
 ```
 
-`compare` says what a runtime cannot do for a team before anything is installed.
+`compare` says what a runtime cannot do for a system before anything is installed.
 
 ## Use it in code
 

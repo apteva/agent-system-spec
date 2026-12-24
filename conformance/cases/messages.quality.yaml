@@ -1,4 +1,4 @@
-apiVersion: agentteam/v1alpha1
+apiVersion: agent-system-spec/v1alpha1
 kind: Quality
 scenarios:
   delegate:

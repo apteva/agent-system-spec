@@ -18,7 +18,7 @@ export interface Binding {
   tools?: Record<string, string>
 }
 export interface Local {
-  apiVersion: 'agentteam/v1alpha1'
+  apiVersion: 'agent-system-spec/v1alpha1'
   kind: 'Local'
   parameters?: Record<string, unknown>
   models?: Record<string, Model>
@@ -139,7 +139,7 @@ export interface Changes {
   require?: string[]
 }
 export interface Quality {
-  apiVersion: 'agentteam/v1alpha1'
+  apiVersion: 'agent-system-spec/v1alpha1'
   kind: 'Quality'
   scenarios: Record<string, Scenario>
   evaluations?: Record<string, Evaluation>
@@ -151,7 +151,7 @@ export interface Support {
   note?: string
 }
 export interface Runtime {
-  apiVersion: 'agentteam/v1alpha1'
+  apiVersion: 'agent-system-spec/v1alpha1'
   kind: 'Runtime'
   name: string
   tested: string
@@ -258,9 +258,9 @@ export interface Limits {
   agents?: number
   depth?: number
 }
-export interface Team {
-  apiVersion: 'agentteam/v1alpha1'
-  kind: 'Team'
+export interface System {
+  apiVersion: 'agent-system-spec/v1alpha1'
+  kind: 'System'
   name: string
   id?: string
   version?: string

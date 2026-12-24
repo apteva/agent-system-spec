@@ -1,4 +1,4 @@
-// Package hermes runs a team on Hermes Agent.
+// Package hermes runs a system on Hermes Agent.
 package hermes
 
 import (
@@ -12,16 +12,16 @@ import (
 	"slices"
 	"strings"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 //go:embed runtime.yaml guard/plugin.yaml guard/__init__.py
 var files embed.FS
 
 // Runtime says what this adapter supports.
-func Runtime() team.Runtime {
+func Runtime() spec.Runtime {
 	b, _ := files.ReadFile("runtime.yaml")
-	r, err := team.ParseRuntime(b)
+	r, err := spec.ParseRuntime(b)
 	if err != nil {
 		panic(err)
 	}
@@ -50,13 +50,13 @@ func toolName(capability, tool string) (string, error) {
 
 // Build returns the files for a Hermes home. Each agent becomes a profile.
 // Start adds the addresses and keys of one run.
-func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
-	if err := team.Blocked(Runtime().Compare(t, l)); err != nil {
+func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
+	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
 	servers := map[string]obj{}
-	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
-		b, c := l.Capabilities[k], t.Capabilities[k]
+	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
+		b, c := l.Capabilities[k], sys.Capabilities[k]
 		if b.MCP == nil {
 			return nil, fmt.Errorf("capabilities.%s: Hermes needs an MCP server", k)
 		}
@@ -87,14 +87,14 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		servers[k] = s
 	}
 	out := map[string][]byte{}
-	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
+	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
 		if k == "default" {
 			return nil, errors.New("agents.default: this name is taken on Hermes")
 		}
-		a := t.Agent(k)
+		a := sys.Agent(k)
 		name := a.Model
 		if name == "" {
-			name = team.DefaultModel
+			name = spec.DefaultModel
 		}
 		m, ok := l.Models[name]
 		if !ok {
@@ -108,15 +108,15 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 			}
 			config["providers"] = obj{m.Provider: p}
 		}
-		own := obj{server: obj{"url": "${TEAM_BRIDGE_URL}/" + k, "headers": obj{"Authorization": "Bearer ${TEAM_BRIDGE_TOKEN}"}}}
+		own := obj{server: obj{"url": "${AGENT_SYSTEM_BRIDGE_URL}/" + k, "headers": obj{"Authorization": "Bearer ${AGENT_SYSTEM_BRIDGE_TOKEN}"}}}
 		sets, open, tools := []string{"mcp-" + server}, []string{"mcp__" + server + "__"}, map[string][2]string{}
 		for _, c := range a.Capabilities {
 			own[c] = servers[c]
 			sets = append(sets, "mcp-"+c)
-			if len(t.Capabilities[c].Tools) == 0 {
+			if len(sys.Capabilities[c].Tools) == 0 {
 				open = append(open, "mcp__"+other.ReplaceAllString(c, "_")+"__")
 			}
-			for tool := range t.Capabilities[c].Tools {
+			for tool := range sys.Capabilities[c].Tools {
 				full, err := toolName(c, l.ToolName(c, tool))
 				if err != nil {
 					return nil, err
@@ -124,13 +124,13 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 				if x, taken := tools[full]; taken {
 					return nil, fmt.Errorf("%s.%s and %s have the same name on Hermes", c, tool, x[0])
 				}
-				tools[full] = [2]string{c + "." + tool, t.Effect(k, c, tool)}
+				tools[full] = [2]string{c + "." + tool, sys.Effect(k, c, tool)}
 			}
 		}
 		maps.Copy(config, obj{
 			"mcp_servers":       own,
 			"platform_toolsets": obj{"api_server": sets},
-			"plugins":           obj{"enabled": []string{"team-guard"}, "auto_update_check_hours": 0},
+			"plugins":           obj{"enabled": []string{"agent-system-guard"}, "auto_update_check_hours": 0},
 			"approvals":         obj{"mode": "manual", "timeout": 86400, "unattended_mode": "deny"},
 			"memory":            obj{"memory_enabled": false, "user_profile_enabled": false},
 			"tools":             obj{"tool_search": obj{"enabled": "off"}},
@@ -144,11 +144,11 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		if out[dir+"/config.yaml"], err = json.MarshalIndent(config, "", "  "); err != nil {
 			return nil, err
 		}
-		if out[dir+"/plugins/team-guard/rules.json"], err = json.MarshalIndent(obj{"tools": tools, "open": open}, "", "  "); err != nil {
+		if out[dir+"/plugins/agent-system-guard/rules.json"], err = json.MarshalIndent(obj{"tools": tools, "open": open}, "", "  "); err != nil {
 			return nil, err
 		}
 		for _, f := range []string{"plugin.yaml", "__init__.py"} {
-			out[dir+"/plugins/team-guard/"+f], _ = files.ReadFile("guard/" + f)
+			out[dir+"/plugins/agent-system-guard/"+f], _ = files.ReadFile("guard/" + f)
 		}
 		out[dir+"/SOUL.md"] = []byte(strings.TrimSpace(a.Instructions) + "\n\nThe tools of the server `team` reach the other agents and the owner. " +
 			"An answer to something you asked or handed over arrives as a new message, so end your turn while you wait. Your last text goes to the owner if the owner wrote to you.\n")

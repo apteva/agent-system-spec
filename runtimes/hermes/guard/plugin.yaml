@@ -1,5 +1,5 @@
-name: team-guard
+name: agent-system-guard
 version: "0.1.0"
-description: Enforces the tool rules of an agent team file.
+description: Enforces the tool rules of an agent system file.
 provides_hooks:
   - pre_tool_call

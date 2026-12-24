@@ -1,6 +1,6 @@
-// Package agentteam defines a runtime-independent format for a team of agents.
+// Package agentsystem defines a runtime-independent format for systems of agents.
 // SPEC.md is the specification. This package reads and checks the documents.
-package agentteam
+package agentsystem
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 )
 
 // Version is the format version. A document names it in apiVersion.
-const Version = "agentteam/v1alpha1"
+const Version = "agent-system-spec/v1alpha1"
 
 const (
 	// KeyPattern applies to every name that a document defines.
@@ -21,11 +21,11 @@ const (
 	EventPattern = "^[a-z][a-z0-9_-]*([.][a-z0-9_-]+)*$"
 	// VendorPattern applies to extensions, such as com.example.
 	VendorPattern = "^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$"
-	// SemverPattern applies to the version of a team.
+	// SemverPattern applies to the version of a system.
 	SemverPattern = `^(0|[1-9]\d*)[.](0|[1-9]\d*)[.](0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`
 )
 
-// Owner is the person the team works for. Every agent may tell or ask the
+// Owner is the person the system works for. Every agent may tell or ask the
 // owner. No agent can act as the owner.
 const Owner = "@owner"
 
@@ -36,12 +36,12 @@ type Extensions map[string]map[string]any
 // Schema is a JSON Schema limited to the keywords listed in SPEC.md.
 type Schema map[string]any
 
-type Team struct {
-	APIVersion string `json:"apiVersion" yaml:"apiVersion" enum:"agentteam/v1alpha1"`
-	Kind       string `json:"kind" yaml:"kind" enum:"Team"`
+type System struct {
+	APIVersion string `json:"apiVersion" yaml:"apiVersion" enum:"agent-system-spec/v1alpha1"`
+	Kind       string `json:"kind" yaml:"kind" enum:"System"`
 	Name       string `json:"name" yaml:"name"`
 
-	// Identity of a published team.
+	// Identity of a published system.
 	ID          string   `json:"id,omitempty" yaml:"id,omitempty" pattern:"id"`
 	Version     string   `json:"version,omitempty" yaml:"version,omitempty" pattern:"semver"`
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
@@ -116,7 +116,7 @@ type Communication struct {
 	Delegate []string `json:"delegate,omitempty" yaml:"delegate,omitempty"`
 }
 
-// Capability is something the team needs from outside, such as a file store.
+// Capability is something the system needs from outside, such as a file store.
 // With tools, an agent gets exactly these. Without, it gets whatever the local
 // file connects, and nothing can be checked beforehand.
 type Capability struct {
@@ -146,7 +146,7 @@ type Permissions struct {
 	Deny    []string `json:"deny,omitempty" yaml:"deny,omitempty"`
 }
 
-// Skill points to an Agent Skills folder: a path next to the team file or an
+// Skill points to an Agent Skills folder: a path next to the agent system file or an
 // HTTPS address. The folder holds SKILL.md.
 type Skill struct {
 	Source      string `json:"source" yaml:"source"`
@@ -161,7 +161,7 @@ type Budget struct {
 	Period  string  `json:"period" yaml:"period" enum:"day,month"`
 }
 
-// Creation lets an agent add agents to the team.
+// Creation lets an agent add agents to the system.
 type Creation struct {
 	Templates []string `json:"templates,omitempty" yaml:"templates,omitempty"`
 	// AnyInstructions also allows agents that follow no template.
@@ -195,22 +195,22 @@ var patterns = map[string]*regexp.Regexp{
 	"id": regexp.MustCompile(VendorPattern), "semver": regexp.MustCompile(SemverPattern),
 }
 
-// Parse reads a team in YAML or JSON and checks it completely.
-func Parse(data []byte) (Team, error) {
-	var t Team
-	if err := decode(data, &t); err != nil {
-		return t, err
+// Parse reads a system in YAML or JSON and checks it completely.
+func Parse(data []byte) (System, error) {
+	var sys System
+	if err := decode(data, &sys); err != nil {
+		return sys, err
 	}
-	return t, t.check()
+	return sys, sys.check()
 }
 
 // Agent returns one agent with the behavior of its template filled in.
-func (t Team) Agent(key string) Agent {
-	a := t.Agents[key]
+func (sys System) Agent(key string) Agent {
+	a := sys.Agents[key]
 	if a.Name == "" {
 		a.Name = key
 	}
-	p, ok := t.Templates[a.Template]
+	p, ok := sys.Templates[a.Template]
 	if !ok {
 		return a
 	}
@@ -242,15 +242,15 @@ func (t Team) Agent(key string) Agent {
 
 // MayContact reports whether an agent may start a send, request or delegate.
 // An answer to a message never needs permission.
-func (t Team) MayContact(from, action, to string) bool {
-	a, ok := t.Agents[from]
+func (sys System) MayContact(from, action, to string) bool {
+	a, ok := sys.Agents[from]
 	if !ok || from == to {
 		return false
 	}
 	if to == Owner {
 		return action == "send" || action == "request"
 	}
-	if _, ok := t.Agents[to]; !ok || a.Communication == nil {
+	if _, ok := sys.Agents[to]; !ok || a.Communication == nil {
 		return false
 	}
 	switch action {
@@ -265,9 +265,9 @@ func (t Team) MayContact(from, action, to string) bool {
 }
 
 // Effect decides one tool call: allow, ask or deny.
-func (t Team) Effect(agent, capability, tool string) string {
-	a := t.Agents[agent]
-	c := t.Capabilities[capability]
+func (sys System) Effect(agent, capability, tool string) string {
+	a := sys.Agents[agent]
+	c := sys.Capabilities[capability]
 	if !slices.Contains(a.Capabilities, capability) {
 		return "deny"
 	}
@@ -289,40 +289,40 @@ func (t Team) Effect(agent, capability, tool string) string {
 	return p.Default
 }
 
-func (t Team) check() error {
-	if len(t.Agents) == 0 {
-		return errors.New("a team needs at least one agent")
+func (sys System) check() error {
+	if len(sys.Agents) == 0 {
+		return errors.New("a system needs at least one agent")
 	}
-	if t.Limits != nil && t.Limits.Agents > 0 && len(t.Agents) > t.Limits.Agents {
-		return errors.New("limits.agents: the team already has more agents")
+	if sys.Limits != nil && sys.Limits.Agents > 0 && len(sys.Agents) > sys.Limits.Agents {
+		return errors.New("limits.agents: the system already has more agents")
 	}
 	agents := func(path string, keys ...string) error {
 		for _, k := range keys {
-			if _, ok := t.Agents[k]; !ok {
+			if _, ok := sys.Agents[k]; !ok {
 				return fmt.Errorf("%s: unknown agent %q", path, k)
 			}
 		}
 		return nil
 	}
-	if t.Entry != "" {
-		if err := agents("entry", t.Entry); err != nil {
+	if sys.Entry != "" {
+		if err := agents("entry", sys.Entry); err != nil {
 			return err
 		}
 	}
-	for k, p := range t.Parameters {
+	for k, p := range sys.Parameters {
 		if err := p.check(); err != nil {
 			return fmt.Errorf("parameters.%s: %w", k, err)
 		}
 	}
-	if err := t.Budget.check(); err != nil {
+	if err := sys.Budget.check(); err != nil {
 		return fmt.Errorf("budget: %w", err)
 	}
-	for _, k := range t.RequiredExtensions {
+	for _, k := range sys.RequiredExtensions {
 		if !patterns["vendor"].MatchString(k) {
 			return fmt.Errorf("required_extensions: invalid name %q", k)
 		}
 	}
-	for k, c := range t.Capabilities {
+	for k, c := range sys.Capabilities {
 		for name, x := range c.Tools {
 			for field, s := range map[string]Schema{"input": x.Input, "output": x.Output} {
 				if err := s.check(field == "input"); err != nil {
@@ -336,47 +336,47 @@ func (t Team) check() error {
 			}
 		}
 	}
-	for k, x := range t.Skills {
+	for k, x := range sys.Skills {
 		if !validSource(x.Source) {
-			return fmt.Errorf("skills.%s: use a path inside the team's folder or an https address", k)
+			return fmt.Errorf("skills.%s: use a path inside the system's folder or an https address", k)
 		}
 	}
 	skills := func(path string, keys []string) error {
 		for _, k := range keys {
-			if _, ok := t.Skills[k]; !ok {
+			if _, ok := sys.Skills[k]; !ok {
 				return fmt.Errorf("%s: unknown skill %q", path, k)
 			}
 		}
 		return nil
 	}
-	for k, p := range t.Templates {
-		if err := errors.Join(skills("templates."+k, p.Skills), p.Result.check(true), t.placeholders(p.Instructions)); err != nil {
+	for k, p := range sys.Templates {
+		if err := errors.Join(skills("templates."+k, p.Skills), p.Result.check(true), sys.placeholders(p.Instructions)); err != nil {
 			return fmt.Errorf("templates.%s: %w", k, err)
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
-		if err := t.checkAgent(t.Agents[k], agents, skills); err != nil {
+	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
+		if err := sys.checkAgent(sys.Agents[k], agents, skills); err != nil {
 			return fmt.Errorf("agents.%s: %w", k, err)
 		}
 	}
-	for k, x := range t.Triggers {
-		if err := errors.Join(agents("agent", x.Agent), t.checkTrigger(x)); err != nil {
+	for k, x := range sys.Triggers {
+		if err := errors.Join(agents("agent", x.Agent), sys.checkTrigger(x)); err != nil {
 			return fmt.Errorf("triggers.%s: %w", k, err)
 		}
 	}
 	return nil
 }
 
-func (t Team) checkAgent(a Agent, agents func(string, ...string) error, skills func(string, []string) error) error {
+func (sys System) checkAgent(a Agent, agents func(string, ...string) error, skills func(string, []string) error) error {
 	if a.Template != "" {
-		if _, ok := t.Templates[a.Template]; !ok {
+		if _, ok := sys.Templates[a.Template]; !ok {
 			return fmt.Errorf("unknown template %q", a.Template)
 		}
 	} else if a.Instructions == "" {
 		return errors.New("needs instructions or a template")
 	}
 	for _, k := range a.Capabilities {
-		if _, ok := t.Capabilities[k]; !ok {
+		if _, ok := sys.Capabilities[k]; !ok {
 			return fmt.Errorf("unknown capability %q", k)
 		}
 	}
@@ -384,7 +384,7 @@ func (t Team) checkAgent(a Agent, agents func(string, ...string) error, skills f
 		if !slices.Contains(a.Capabilities, k) {
 			return fmt.Errorf("permissions.%s: the agent does not have this capability", k)
 		}
-		tools := t.Capabilities[k].Tools
+		tools := sys.Capabilities[k].Tools
 		seen := map[string]bool{}
 		for _, name := range slices.Concat(p.Allow, p.Ask, p.Deny) {
 			if _, ok := tools[name]; !ok {
@@ -406,15 +406,15 @@ func (t Team) checkAgent(a Agent, agents func(string, ...string) error, skills f
 			return errors.New("creation: needs max and templates or any_instructions")
 		}
 		for _, k := range c.Templates {
-			if _, ok := t.Templates[k]; !ok {
+			if _, ok := sys.Templates[k]; !ok {
 				return fmt.Errorf("creation: unknown template %q", k)
 			}
 		}
 	}
-	return errors.Join(skills("skills", a.Skills), a.Budget.check(), a.Result.check(true), t.placeholders(a.Instructions, a.Description))
+	return errors.Join(skills("skills", a.Skills), a.Budget.check(), a.Result.check(true), sys.placeholders(a.Instructions, a.Description))
 }
 
-func (t Team) checkTrigger(x Trigger) error {
+func (sys System) checkTrigger(x Trigger) error {
 	if (x.Schedule == nil) == (x.Event == nil) {
 		return errors.New("set either schedule or event")
 	}
@@ -425,9 +425,9 @@ func (t Team) checkTrigger(x Trigger) error {
 		if x.Message == "" {
 			return errors.New("a schedule needs a message")
 		}
-		return errors.Join(x.Schedule.Validate(), t.placeholders(x.Message, x.Title))
+		return errors.Join(x.Schedule.Validate(), sys.placeholders(x.Message, x.Title))
 	}
-	c, ok := t.Capabilities[x.Event.Capability]
+	c, ok := sys.Capabilities[x.Event.Capability]
 	if !ok {
 		return fmt.Errorf("unknown capability %q", x.Event.Capability)
 	}
@@ -439,7 +439,7 @@ func (t Team) checkTrigger(x Trigger) error {
 			return fmt.Errorf("capability %s lists no event %q", x.Event.Capability, name)
 		}
 	}
-	return t.placeholders(x.Message, x.Title)
+	return sys.placeholders(x.Message, x.Title)
 }
 
 func (b *Budget) check() error {

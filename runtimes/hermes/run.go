@@ -20,11 +20,11 @@ import (
 	"syscall"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/bridge"
 )
 
-// Hermes is one running team: a Hermes gateway and the bridge next to it.
+// Hermes is one running system: a Hermes gateway and the bridge next to it.
 type Hermes struct {
 	*bridge.Bridge
 
@@ -38,16 +38,16 @@ type Hermes struct {
 	runs map[string]string // The run of each agent that works now.
 }
 
-// Start writes the files into dir and starts the team there. It never reads
+// Start writes the files into dir and starts the system there. It never reads
 // or changes the Hermes settings of the user.
-func Start(ctx context.Context, command, dir string, t team.Team, l team.Local, env []string) (*Hermes, error) {
-	out, err := Build(t, l, dir)
+func Start(ctx context.Context, command, dir string, sys spec.System, l spec.Local, env []string) (*Hermes, error) {
+	out, err := Build(sys, l, dir)
 	if err != nil {
 		return nil, err
 	}
 	home := filepath.Join(dir, "hermes")
 	h := &Hermes{keys: map[string]string{}, runs: map[string]string{}}
-	if h.Bridge, err = bridge.New(t, h, filepath.Join(dir, "team.json")); err != nil {
+	if h.Bridge, err = bridge.New(sys, h, filepath.Join(dir, "bridge.json")); err != nil {
 		return nil, err
 	}
 	tools, err := net.Listen("tcp", "127.0.0.1:0")
@@ -64,9 +64,9 @@ func Start(ctx context.Context, command, dir string, t team.Team, l team.Local, 
 	_ = free.Close()
 	h.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	out[".env"] = fmt.Appendf(nil, "API_SERVER_ENABLED=true\nAPI_SERVER_PORT=%d\nAPI_SERVER_KEY=%s\n", port, rand.Text())
-	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
+	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
 		h.keys[k] = rand.Text()
-		out["profiles/"+k+"/.env"] = fmt.Appendf(nil, "API_SERVER_KEY=%s\nTEAM_BRIDGE_URL=http://%s\nTEAM_BRIDGE_TOKEN=%s\n%s", h.keys[k], tools.Addr(), h.Token(k), secrets(t.Agent(k), l, env))
+		out["profiles/"+k+"/.env"] = fmt.Appendf(nil, "API_SERVER_KEY=%s\nAGENT_SYSTEM_BRIDGE_URL=http://%s\nAGENT_SYSTEM_BRIDGE_TOKEN=%s\n%s", h.keys[k], tools.Addr(), h.Token(k), secrets(sys.Agent(k), l, env))
 	}
 	for name, b := range out {
 		p := filepath.Join(home, name)
@@ -112,10 +112,10 @@ func Start(ctx context.Context, command, dir string, t team.Team, l team.Local, 
 
 // secrets lists the variables that the files of one agent name. Hermes gives
 // a profile only the variables of its own file.
-func secrets(a team.Agent, l team.Local, env []string) string {
+func secrets(a spec.Agent, l spec.Local, env []string) string {
 	names := []string{}
 	for k, m := range l.Models {
-		if k == a.Model || k == team.DefaultModel && a.Model == "" {
+		if k == a.Model || k == spec.DefaultModel && a.Model == "" {
 			names = append(names, m.KeyEnv)
 		}
 	}
@@ -133,7 +133,7 @@ func secrets(a team.Agent, l team.Local, env []string) string {
 	return out.String()
 }
 
-// Close stops the team. Open work goes on after the next start in this folder.
+// Close stops the system. Open work goes on after the next start in this folder.
 func (h *Hermes) Close() error {
 	h.Bridge.Close()
 	if h.cmd != nil {
@@ -201,7 +201,7 @@ func (h *Hermes) Turn(ctx context.Context, agent, id, text string) (bridge.Turn,
 	for try := 1; ; try++ {
 		key := fmt.Sprintf("%s-%s-%d", agent, id, try)
 		var r run
-		if err := h.call(ctx, agent, http.MethodPost, "/v1/runs", key, obj{"input": text, "session_id": "team-" + agent}, &r); err != nil {
+		if err := h.call(ctx, agent, http.MethodPost, "/v1/runs", key, obj{"input": text, "session_id": "agent-" + agent}, &r); err != nil {
 			return bridge.Turn{}, err
 		}
 		h.mu.Lock()

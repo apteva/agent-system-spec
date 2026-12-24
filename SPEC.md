@@ -1,8 +1,8 @@
-# Agent team format
+# Open Agent System Specification
 
-`agentteam/v1alpha1`. The name is a working title.
+Agent System Spec for short. Version `agent-system-spec/v1alpha1`.
 
-A **team file** describes agents that work together over time: who they are, whom they may contact, what they may use and what starts them. The same file runs on any runtime that supports what it uses.
+An **agent system file** describes agents that work together over time: who they are, whom they may contact, what they may use and what starts them. The same file runs on any runtime that supports what it uses.
 
 MUST, SHOULD and MAY have the meaning of [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -10,22 +10,22 @@ MUST, SHOULD and MAY have the meaning of [RFC 2119](https://www.rfc-editor.org/r
 
 | Kind | What it holds | Who writes it |
 |---|---|---|
-| `Team` | Agents and how they work together. The same everywhere. | The author |
+| `System` | Agents and how they work together. The same everywhere. | The author |
 | `Local` | Models, connections and parameter values of one installation. | The person who installs it |
-| `Quality` | Test situations, evaluations and how the team may change. Agents never see it. | The author |
+| `Quality` | Test situations, evaluations and how the system may change. Agents never see it. | The author |
 | `Runtime` | What one runtime supports. | The runtime |
 
 A document is one YAML 1.2 or JSON document of up to 2 MiB. A reader MUST reject unknown fields, repeated keys, aliases, anchors, tags and values of the wrong type. Names have 1 to 64 lowercase letters, digits, `-` and `_`, and start with a letter.
 
 No document holds secrets. A `Local` file names the environment variables that do.
 
-## 2. Team
+## 2. System
 
-Only `apiVersion`, `kind`, `name` and `agents` are required. This is a complete team:
+Only `apiVersion`, `kind`, `name` and `agents` are required. This is a complete system:
 
 ```yaml
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Assistant
 agents:
   assistant:
@@ -36,7 +36,7 @@ agents:
 
 - `agents`: each has `instructions` or a `template`. Optional: `name`, `description` (for other agents), `model`, `effort` and `skills`.
 - `communication` lists whom an agent may `send` to, `request` an answer from or `delegate` work to.
-- `capabilities` name what the team needs from outside, with its tools. An agent gets a capability by listing it.
+- `capabilities` name what the system needs from outside, with its tools. An agent gets a capability by listing it.
 - `entry` is the agent that people talk to by default.
 
 **Optional parts**
@@ -44,18 +44,18 @@ agents:
 - `permissions` on an agent: `default` and lists for `allow`, `ask` and `deny`, per capability.
 - `result` on an agent: a schema for the data of its finished work.
 - `triggers`: a `schedule` or an `event`, with the message to send. With a `title`, each run is a work item.
-- `budget` on an agent or the team: `cost_usd`, `tokens` or both, per `day` or `month` in UTC.
+- `budget` on an agent or the system: `cost_usd`, `tokens` or both, per `day` or `month` in UTC.
 - `templates`: behavior that several agents share. A template never grants access. Values of the agent win.
-- `creation` on an agent, with `limits` for the team: which agents it may add.
-- `skills`: folders in the [Agent Skills](https://agentskills.io) format, next to the team file or at an HTTPS address.
+- `creation` on an agent, with `limits` for the system: which agents it may add.
+- `skills`: folders in the [Agent Skills](https://agentskills.io) format, next to the agent system file or at an HTTPS address.
 - `parameters`: values that differ per installation. Text refers to them as `{{name}}`. Write `\{{` for plain text. A value is filled in once and is never read as a placeholder. Do not use parameters for secrets.
-- `id`, `version` ([SemVer](https://semver.org)), `description`, `authors` and `license` identify a published team.
+- `id`, `version` ([SemVer](https://semver.org)), `description`, `authors` and `license` identify a published system.
 
 **Tool contracts.** A capability lists each tool with `description`, `input`, `output` and `read_only`. An agent gets exactly the listed tools, whatever else the connected server offers. A capability without `tools` gives access to everything that is connected, and nothing can be checked beforehand.
 
 **Schemas** use this part of JSON Schema: `type`, `description`, `enum`, `properties`, `required`, `additionalProperties` (true or false), `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`. Each schema has exactly one `type`.
 
-**Extensions** hold settings of one runtime under its reverse domain name, such as `ai.apteva`. A tool that reads and writes documents MUST keep extensions that it does not know. A runtime MAY ignore them, unless `required_extensions` lists the name. Then it MUST refuse the team if it does not understand the extension.
+**Extensions** hold settings of one runtime under its reverse domain name, such as `ai.apteva`. A tool that reads and writes documents MUST keep extensions that it does not know. A runtime MAY ignore them, unless `required_extensions` lists the name. Then it MUST refuse the system if it does not understand the extension.
 
 ## 3. Behavior
 
@@ -105,7 +105,7 @@ A runtime that claims a feature as `exact` MUST follow its rules.
 
 ### Changes
 
-- **CHG-1** The `Quality` file of the running team decides about its successor. A change to the `Quality` file itself always needs the owner.
+- **CHG-1** The `Quality` file of the running system decides about its successor. A change to the `Quality` file itself always needs the owner.
 
 Not tested yet: MSG-5, MSG-6, MSG-7, WORK-4, OWN-2, TRIG-2, TRIG-3, TRIG-4, BUD-2, CHG-1
 
@@ -126,19 +126,19 @@ A `Runtime` document gives each feature a level: `exact`, `approximate` with a n
 | `budget_tokens`, `budget_cost` | Budgets |
 | `models`, `effort`, `skills`, `creation` | The fields with these names |
 
-Before it deploys a team, a runtime MUST compare what the team uses with what it supports:
+Before it deploys a system, a runtime MUST compare what the system uses with what it supports:
 
 1. A feature with `none` stops the deployment.
 2. A **safeguard** with `approximate` stops it too, unless the `Local` file lists the feature under `accept`. Safeguards are `contact_rules`, `tool_deny`, `tool_ask`, `budget_tokens`, `budget_cost` and `loop_limit`.
-3. Any other difference is shown to the person who installs the team.
+3. Any other difference is shown to the person who installs the system.
 
 ## 5. Tests
 
-A scenario in a `Quality` file has `steps` that happen to the team, `tools` that give made-up answers and `expect`, what must be true. With a `script`, fixed decisions replace the model, so the runtime itself is tested. Without it, the agents decide.
+A scenario in a `Quality` file has `steps` that happen to the system, `tools` that give made-up answers and `expect`, what must be true. With a `script`, fixed decisions replace the model, so the runtime itself is tested. Without it, the agents decide.
 
 The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called.
 
-A scenario of a team can run both ways: `team test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer.
+A scenario of a system can run both ways: `agent-system test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer.
 
 | Result | Meaning |
 |---|---|

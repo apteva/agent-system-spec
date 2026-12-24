@@ -1,8 +1,8 @@
-apiVersion: agentteam/v1alpha1
+apiVersion: agent-system-spec/v1alpha1
 kind: Quality
 scenarios:
   data:
-    description: Finished work carries the data that the team file asks for.
+    description: Finished work carries the data that the agent system file asks for.
     covers: [WORK-3]
     steps: [{send: {to: lead, message: "How long is the hall?"}}]
     script:

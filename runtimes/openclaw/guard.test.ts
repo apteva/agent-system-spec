@@ -25,7 +25,7 @@ test("a title never widens whom an agent can contact", () => {
   expect(decide(rules, "stranger", "sessions_spawn", { agentId: "files", task: "Hi" }).block).toBe(true)
 })
 
-test("tools follow the team file", () => {
+test("tools follow the agent system file", () => {
   expect(decide(rules, "files", "docs__read", {})).toBeUndefined()
   expect(decide(rules, "files", "docs__delete", {}).requireApproval.allowedDecisions).toEqual(["allow-once", "deny"])
   expect(decide(rules, "files", "docs__other", {}).block).toBe(true)

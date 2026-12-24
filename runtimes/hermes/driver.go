@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/bridge"
 	"github.com/apteva/agent-system-spec/conformance"
 )
@@ -23,14 +23,14 @@ type Driver struct {
 	held  map[string]Held
 }
 
-func (d *Driver) Runtime() team.Runtime { return Runtime() }
+func (d *Driver) Runtime() spec.Runtime { return Runtime() }
 
 func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) (err error) {
 	if d.Command == "" {
 		d.Command = "hermes"
 	}
 	d.setup, d.held = s, map[string]Held{}
-	d.h, err = Start(ctx, d.Command, s.Dir, s.Team, s.Local, append(os.Environ(), "TEAM_TEST_KEY=test"))
+	d.h, err = Start(ctx, d.Command, s.Dir, s.System, s.Local, append(os.Environ(), "AGENT_SYSTEM_TEST_KEY=test"))
 	return err
 }
 func (d *Driver) Close() error {
@@ -47,14 +47,14 @@ func (d *Driver) Answer(_ context.Context, agent, text string) error {
 func (d *Driver) Stop(_ context.Context, agent string) error   { return d.h.SetStopped(agent, true) }
 func (d *Driver) Start(_ context.Context, agent string) error  { return d.h.SetStopped(agent, false) }
 func (d *Driver) Trigger(_ context.Context, name string) error { return d.h.Trigger(name) }
-func (d *Driver) Event(context.Context, team.NewEvent) error   { return conformance.ErrUnsupported }
+func (d *Driver) Event(context.Context, spec.NewEvent) error   { return conformance.ErrUnsupported }
 
 func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 	list, err := d.h.Held(ctx)
 	var out []conformance.Held
 	for _, x := range list {
 		d.held[x.ID] = x
-		for capability, c := range d.setup.Team.Capabilities {
+		for capability, c := range d.setup.System.Capabilities {
 			for name := range c.Tools {
 				if strings.Contains(x.Request, capability+"."+name+" ") {
 					out = append(out, conformance.Held{ID: x.ID, Agent: x.Agent, Tool: name})
@@ -85,7 +85,7 @@ func (d *Driver) Work(context.Context) ([]conformance.Work, error) {
 
 var waiting = regexp.MustCompile(`with the tool .reply. and message_id (m\d+)`)
 
-func (d *Driver) Native(_ string, a team.Action, p conformance.Prompt) (conformance.Native, error) {
+func (d *Driver) Native(_ string, a spec.Action, p conformance.Prompt) (conformance.Native, error) {
 	use := func(tool string, args map[string]any) (conformance.Native, error) {
 		return conformance.Native{Tool: "mcp__" + server + "__" + tool, Args: args}, nil
 	}

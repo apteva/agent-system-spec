@@ -1,4 +1,4 @@
-// Package apteva runs a team on Apteva.
+// Package apteva runs a system on Apteva.
 package apteva
 
 import (
@@ -9,15 +9,15 @@ import (
 	"slices"
 	"strings"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 //go:embed runtime.yaml
 var support []byte
 
 // Runtime says what this adapter supports.
-func Runtime() team.Runtime {
-	r, err := team.ParseRuntime(support)
+func Runtime() spec.Runtime {
+	r, err := spec.ParseRuntime(support)
 	if err != nil {
 		panic(err)
 	}
@@ -34,13 +34,13 @@ func slug(capability string) string { return "team-" + strings.ReplaceAll(capabi
 
 // Build returns system.json, which the page or the API for project systems
 // imports, and one integration per MCP server of the local file.
-func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
-	if err := team.Blocked(Runtime().Compare(t, l)); err != nil {
+func Build(sys spec.System, l spec.Local, _ string) (map[string][]byte, error) {
+	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
 	out := map[string][]byte{}
 	models, bindings, capabilities, agents := obj{}, obj{}, obj{}, obj{}
-	for _, k := range slices.Sorted(maps.Keys(t.Capabilities)) {
+	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
 		b := l.Capabilities[k]
 		capabilities[k] = obj{}
 		if b.MCP == nil {
@@ -48,7 +48,7 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 			bindings[k] = b.Native
 			continue
 		}
-		entry, err := integration(t, l, k)
+		entry, err := integration(sys, l, k)
 		if err != nil {
 			return nil, err
 		}
@@ -57,11 +57,11 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		}
 		bindings[k] = obj{"type": "connection", "name": slug(k), "service": slug(k), "scope": "project"}
 	}
-	for _, k := range slices.Sorted(maps.Keys(t.Agents)) {
-		a := t.Agent(k)
+	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
+		a := sys.Agent(k)
 		name := a.Model
 		if name == "" {
-			name = team.DefaultModel
+			name = spec.DefaultModel
 		}
 		m, ok := l.Models[name]
 		if !ok {
@@ -71,7 +71,7 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 			m.Provider = local
 		}
 		models[name] = obj{"provider": m.Provider, "model": m.Model}
-		// The team file says what needs a question, so the agent asks nothing else.
+		// The agent system file says what needs a question, so the agent asks nothing else.
 		x := obj{"instructions": a.Instructions, "model": name, "mode": "autonomous"}
 		if a.Name != "" {
 			x["name"] = a.Name
@@ -91,8 +91,8 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		permissions := obj{}
 		for _, c := range a.Capabilities {
 			rules := []obj{}
-			for _, tool := range slices.Sorted(maps.Keys(t.Capabilities[c].Tools)) {
-				if effect := t.Effect(k, c, tool); effect != "allow" {
+			for _, tool := range slices.Sorted(maps.Keys(sys.Capabilities[c].Tools)) {
+				if effect := sys.Effect(k, c, tool); effect != "allow" {
 					rules = append(rules, obj{"effect": effect, "permission": "tool", "resource": l.ToolName(c, tool)})
 				}
 			}
@@ -106,16 +106,17 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 		agents[k] = x
 	}
 	policies := obj{"communication": "deny"}
-	if t.Budget != nil {
-		policies["budget"] = t.Budget
+	if sys.Budget != nil {
+		policies["budget"] = sys.Budget
 	}
-	system := obj{"apiVersion": "agentsystem/v1alpha1", "kind": "System", "name": t.Name, "agents": agents, "policies": policies,
+	// Apteva has an older format of its own with a similar name.
+	system := obj{"apiVersion": "agentsystem/v1alpha1", "kind": "System", "name": sys.Name, "agents": agents, "policies": policies,
 		"bindings": obj{"models": models, "capabilities": bindings}, "capabilities": capabilities}
-	if t.Description != "" {
-		system["description"] = t.Description
+	if sys.Description != "" {
+		system["description"] = sys.Description
 	}
-	if len(t.Triggers) > 0 {
-		system["triggers"] = t.Triggers
+	if len(sys.Triggers) > 0 {
+		system["triggers"] = sys.Triggers
 	}
 	var err error
 	out["system.json"], err = json.MarshalIndent(system, "", "  ")
@@ -124,13 +125,13 @@ func Build(t team.Team, l team.Local, _ string) (map[string][]byte, error) {
 
 // integration describes an MCP server as a connection. The rules of a project
 // then cover its tools.
-func integration(t team.Team, l team.Local, k string) (obj, error) {
-	b, c := l.Capabilities[k].MCP, t.Capabilities[k]
+func integration(sys spec.System, l spec.Local, k string) (obj, error) {
+	b, c := l.Capabilities[k].MCP, sys.Capabilities[k]
 	if b.URL == "" {
 		return nil, fmt.Errorf("capabilities.%s: Apteva needs an MCP server with a URL", k)
 	}
 	if len(c.Tools) == 0 {
-		return nil, fmt.Errorf("capabilities.%s: list the tools in the team file for Apteva", k)
+		return nil, fmt.Errorf("capabilities.%s: list the tools in the agent system file for Apteva", k)
 	}
 	auth := obj{"types": []string{"none"}}
 	if b.TokenEnv != "" {

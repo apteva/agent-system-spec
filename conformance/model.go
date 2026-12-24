@@ -11,13 +11,13 @@ import (
 	"strings"
 	"sync"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 // model speaks the OpenAI chat completions protocol and follows a script.
 type model struct {
-	native func(string, team.Action, Prompt) (Native, error)
-	script []team.Line
+	native func(string, spec.Action, Prompt) (Native, error)
+	script []spec.Line
 	real   *Real // Decides instead of the script.
 	// session is different for every run.
 	session string
@@ -33,12 +33,12 @@ type model struct {
 }
 type queue struct {
 	agent, cause string
-	todo         []team.Action
+	todo         []spec.Action
 }
 
-var marker = regexp.MustCompile(`\[agent ([a-z][a-z0-9_-]*) of the test team\]`)
+var marker = regexp.MustCompile(`\[agent ([a-z][a-z0-9_-]*) of the test system\]`)
 
-func mark(agent string) string { return "\n\n[agent " + agent + " of the test team]" }
+func mark(agent string) string { return "\n\n[agent " + agent + " of the test system]" }
 
 func (m *model) note(format string, args ...any) { fmt.Fprintf(&m.log, format+"\n", args...) }
 
@@ -205,14 +205,14 @@ func (m *model) decide(in chatRequest) Native {
 			return Native{Text: "Done."}
 		}
 		if n.Again {
-			q.todo = append([]team.Action{a}, q.todo...)
+			q.todo = append([]spec.Action{a}, q.todo...)
 		}
 		args, _ := json.Marshal(n.Args)
 		m.note("%s did: %s %s %s", agent, n.Tool, args, n.Text)
 		return n
 	}
 	// Nothing is scripted, but this runtime may expect a step from its models.
-	if n, err := m.native(agent, team.Action{}, p); err == nil && n.Tool != "" {
+	if n, err := m.native(agent, spec.Action{}, p); err == nil && n.Tool != "" {
 		m.note("%s went on: %s", agent, n.Tool)
 		return n
 	}

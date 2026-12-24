@@ -1,4 +1,4 @@
-apiVersion: agentteam/v1alpha1
+apiVersion: agent-system-spec/v1alpha1
 kind: Runtime
 name: OpenClaw
 tested: OpenClaw 2026.12.18

@@ -1,5 +1,5 @@
 {
-  "$ref": "#/definitions/Team",
+  "$ref": "#/definitions/System",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "Agent": {
@@ -478,7 +478,7 @@
       ],
       "type": "object"
     },
-    "Team": {
+    "System": {
       "additionalProperties": false,
       "properties": {
         "agents": {
@@ -492,7 +492,7 @@
         },
         "apiVersion": {
           "enum": [
-            "agentteam/v1alpha1"
+            "agent-system-spec/v1alpha1"
           ],
           "type": "string"
         },
@@ -543,7 +543,7 @@
         },
         "kind": {
           "enum": [
-            "Team"
+            "System"
           ],
           "type": "string"
         },

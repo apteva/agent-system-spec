@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/conformance"
 )
 
@@ -47,7 +47,7 @@ type Driver struct {
 	asked map[string]conformance.Native
 }
 
-func (d *Driver) Runtime() team.Runtime { return Runtime() }
+func (d *Driver) Runtime() spec.Runtime { return Runtime() }
 
 func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if d.Command == "" {
@@ -57,7 +57,7 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if err != nil {
 		return err
 	}
-	files, err := Build(s.Team, s.Local, "")
+	files, err := Build(s.System, s.Local, "")
 	if err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 	if err != nil {
 		return err
 	}
-	for k := range d.setup.Team.Agents {
+	for k := range d.setup.System.Agents {
 		if !on[d.agents[k]] {
 			if err := d.Start(ctx, k); err != nil {
 				return err
@@ -213,7 +213,7 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 	}
 	return d.until(ctx, func() error {
 		on, err := running()
-		for k := range d.setup.Team.Agents {
+		for k := range d.setup.System.Agents {
 			if !on[d.agents[k]] {
 				err = errors.Join(err, fmt.Errorf("%s does not run", k))
 			}
@@ -278,7 +278,7 @@ func (d *Driver) power(ctx context.Context, agent, action string) error {
 func (d *Driver) Trigger(ctx context.Context, name string) error {
 	return d.call(ctx, http.MethodPost, d.system+"/schedules", obj{"trigger": name}, nil)
 }
-func (d *Driver) Event(context.Context, team.NewEvent) error { return conformance.ErrUnsupported }
+func (d *Driver) Event(context.Context, spec.NewEvent) error { return conformance.ErrUnsupported }
 
 type interaction struct {
 	ID, Action, From, To, Message string
@@ -302,7 +302,7 @@ func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 		if x.Approval == nil {
 			continue
 		}
-		for k, c := range d.setup.Team.Capabilities {
+		for k, c := range d.setup.System.Capabilities {
 			for name := range c.Tools {
 				if slug(k) == x.Approval.Capability && d.setup.Local.ToolName(k, name) == x.Approval.Tool {
 					out = append(out, conformance.Held{ID: x.ID, Agent: x.From, Tool: name})
@@ -340,7 +340,7 @@ func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
 	}
 	var out []conformance.Said
 	for _, x := range page.Interactions {
-		if x.Approval == nil && (x.To == team.Owner || x.Action == "reply" && mine[x.Parent]) {
+		if x.Approval == nil && (x.To == spec.Owner || x.Action == "reply" && mine[x.Parent]) {
 			out = append(out, conformance.Said{Agent: x.From, Text: x.Message, Question: x.Action == "request"})
 		}
 	}
@@ -404,7 +404,7 @@ func (d *Driver) decided(agent string, p conformance.Prompt) (next conformance.N
 	return conformance.Native{Text: "I wait for the owner.", Again: true}, true
 }
 
-func (d *Driver) Native(agent string, a team.Action, p conformance.Prompt) (conformance.Native, error) {
+func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conformance.Native, error) {
 	if next, wait := d.decided(agent, p); wait {
 		return next, nil
 	}

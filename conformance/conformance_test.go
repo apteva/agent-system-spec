@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 // Every rule that a case covers exists, and every rule is covered or listed as untested.
@@ -38,13 +38,13 @@ func TestCasesMatchTheSpecification(t *testing.T) {
 			covered = append(covered, r)
 		}
 	}
-	if len(rules) != len(team.Rules) {
-		t.Error("team.Rules and SPEC.md differ")
+	if len(rules) != len(spec.Rules) {
+		t.Error("spec.Rules and SPEC.md differ")
 	}
 	_, untested, _ := strings.Cut(string(raw), "Not tested yet:")
 	untested, _, _ = strings.Cut(untested, "\n")
 	for _, r := range rules {
-		if f, ok := team.Rules[r]; !ok || f != "" && !slices.Contains(team.Features, f) {
+		if f, ok := spec.Rules[r]; !ok || f != "" && !slices.Contains(spec.Features, f) {
 			t.Error(r, "belongs to no feature")
 		}
 		if listed := regexp.MustCompile(r + `\b`).MatchString(untested); slices.Contains(covered, r) == listed {

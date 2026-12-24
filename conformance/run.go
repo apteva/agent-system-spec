@@ -14,17 +14,17 @@ import (
 	"strings"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 //go:embed cases
 var files embed.FS
 
-// Case is one scenario with the team it is about.
+// Case is one scenario with the system it is about.
 type Case struct {
 	Name     string
-	Team     team.Team
-	Scenario team.Scenario
+	System   spec.System
+	Scenario spec.Scenario
 }
 
 // Cases returns the tests of the specification.
@@ -35,7 +35,7 @@ func Cases() ([]Case, error) {
 	}
 	var out []Case
 	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".team.yaml")
+		name, ok := strings.CutSuffix(e.Name(), ".system.yaml")
 		if !ok {
 			continue
 		}
@@ -56,9 +56,9 @@ func Cases() ([]Case, error) {
 	return out, nil
 }
 
-// Load reads the scenarios of any team.
-func Load(name string, teamFile, qualityFile []byte) ([]Case, error) {
-	t, err := team.Parse(teamFile)
+// Load reads the scenarios of any system.
+func Load(name string, systemFile, qualityFile []byte) ([]Case, error) {
+	t, err := spec.Parse(systemFile)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -95,7 +95,7 @@ type Result struct {
 
 // Options of a run. The zero value is fine.
 type Options struct {
-	// Values for the parameters of the team.
+	// Values for the parameters of the system.
 	Parameters map[string]any
 	// Settle is how long to look for things that must not happen.
 	Settle time.Duration
@@ -113,7 +113,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	res = Result{Case: c.Name, Covers: c.Scenario.Covers, Status: Failed}
 	defer func() {
 		res.Took = time.Since(began).Round(time.Millisecond)
-		if res.Status == Failed && slices.ContainsFunc(c.Scenario.Covers, func(rule string) bool { return d.Runtime().Features[team.Rules[rule]].Level == team.Approximate }) {
+		if res.Status == Failed && slices.ContainsFunc(c.Scenario.Covers, func(rule string) bool { return d.Runtime().Features[spec.Rules[rule]].Level == spec.Approximate }) {
 			res.Status = Differs
 		}
 	}()
@@ -129,14 +129,14 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	dir := o.Dir
 	if dir == "" {
 		var err error
-		if dir, err = os.MkdirTemp("", "team"); err != nil {
+		if dir, err = os.MkdirTemp("", "agent-system"); err != nil {
 			res.Detail = err.Error()
 			return
 		}
 		defer os.RemoveAll(dir)
 	}
 	m := &model{native: d.Native, script: c.Scenario.Script, real: o.Real, session: rand.Text(), fired: map[int]bool{}, received: map[string][]string{}, offered: map[string][]string{}}
-	s := &tools{team: c.Team, answers: c.Scenario.Tools, used: map[string]int{}}
+	s := &tools{system: c.System, answers: c.Scenario.Tools, used: map[string]int{}}
 	modelURL, stopModel, err := serve(m)
 	if err != nil {
 		res.Detail = err.Error()
@@ -150,27 +150,27 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}
 	defer stopTools()
 
-	local := team.Local{APIVersion: team.Version, Kind: "Local", Parameters: o.Parameters, Models: map[string]team.Model{}, Capabilities: map[string]team.Binding{}, Accept: team.Safeguards}
-	scripted := team.Model{Provider: "scripted", Model: "scripted", URL: modelURL + "/v1", KeyEnv: "TEAM_TEST_KEY"}
-	local.Models[team.DefaultModel] = scripted
-	for k := range c.Team.Agents {
-		if a := c.Team.Agent(k); a.Model != "" {
+	local := spec.Local{APIVersion: spec.Version, Kind: "Local", Parameters: o.Parameters, Models: map[string]spec.Model{}, Capabilities: map[string]spec.Binding{}, Accept: spec.Safeguards}
+	scripted := spec.Model{Provider: "scripted", Model: "scripted", URL: modelURL + "/v1", KeyEnv: "AGENT_SYSTEM_TEST_KEY"}
+	local.Models[spec.DefaultModel] = scripted
+	for k := range c.System.Agents {
+		if a := c.System.Agent(k); a.Model != "" {
 			local.Models[a.Model] = scripted
 		}
 	}
-	for k, x := range c.Team.Capabilities {
-		b := team.Binding{MCP: &team.MCP{URL: toolsURL + "/mcp/" + k}, Tools: map[string]string{}}
+	for k, x := range c.System.Capabilities {
+		b := spec.Binding{MCP: &spec.MCP{URL: toolsURL + "/mcp/" + k}, Tools: map[string]string{}}
 		for name := range x.Tools {
 			b.Tools[name] = name + Suffix
 		}
 		local.Capabilities[k] = b
 	}
-	resolved, err := c.Team.Resolve(local)
+	resolved, err := c.System.Resolve(local)
 	if err != nil {
 		res.Detail = err.Error()
 		return
 	}
-	if err := team.Blocked(d.Runtime().Compare(resolved, local)); err != nil {
+	if err := spec.Blocked(d.Runtime().Compare(resolved, local)); err != nil {
 		res.Status, res.Detail = Unsupported, err.Error()
 		return
 	}
@@ -188,7 +188,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}()
 	starting, started := context.WithTimeout(ctx, time.Duration(slow*float64(3*time.Minute)))
 	defer started()
-	if err := d.Deploy(starting, Setup{Team: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
+	if err := d.Deploy(starting, Setup{System: resolved, Local: local, Dir: dir, ToolsURL: toolsURL + "/http"}); err != nil {
 		res.Detail = "deploy: " + err.Error()
 		return
 	}
@@ -237,7 +237,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	for agent, names := range m.offered {
 		for _, name := range names {
 			if strings.Contains(name, Unlisted) {
-				res.Detail = agent + " got a tool that the team file does not list"
+				res.Detail = agent + " got a tool that the agent system file does not list"
 				return
 			}
 		}
@@ -263,7 +263,7 @@ type run struct {
 	tools *tools
 }
 
-func (r *run) step(s team.Step) error {
+func (r *run) step(s spec.Step) error {
 	switch {
 	case s.Send != nil:
 		return r.d.Send(r.ctx, s.Send.To, s.Send.Message)
@@ -281,7 +281,7 @@ func (r *run) step(s team.Step) error {
 		return r.wait(*s.Await)
 	}
 	name := s.Approve + s.Reject
-	if err := r.wait(team.Check{Held: name}); err != nil {
+	if err := r.wait(spec.Check{Held: name}); err != nil {
 		return err
 	}
 	held, err := r.d.Held(r.ctx)
@@ -296,7 +296,7 @@ func (r *run) step(s team.Step) error {
 }
 
 // wait returns once the check holds, or with the reason why it never did.
-func (r *run) wait(c team.Check) error {
+func (r *run) wait(c spec.Check) error {
 	for {
 		ok, what, err := r.holds(c)
 		if ok || errors.Is(err, ErrUnsupported) {
@@ -310,8 +310,8 @@ func (r *run) wait(c team.Check) error {
 	}
 }
 
-func (r *run) holds(c team.Check) (bool, string, error) {
-	said := func(x *team.Text, question bool) (bool, error) {
+func (r *run) holds(c spec.Check) (bool, string, error) {
+	said := func(x *spec.Text, question bool) (bool, error) {
 		list, err := r.d.Seen(r.ctx)
 		return slices.ContainsFunc(list, func(s Said) bool {
 			return s.Agent == x.Agent && s.Question == question && strings.Contains(s.Text, x.Contains)

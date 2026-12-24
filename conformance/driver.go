@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 // ErrUnsupported says that a runtime has no such function.
@@ -15,8 +15,8 @@ var ErrUnsupported = errors.New("the runtime cannot do this")
 // Driver connects one runtime to the tests. A new runtime implements it.
 type Driver interface {
 	// Runtime is the statement that the tests check.
-	Runtime() team.Runtime
-	// Deploy starts the team and returns once it can receive messages.
+	Runtime() spec.Runtime
+	// Deploy starts the system and returns once it can receive messages.
 	Deploy(context.Context, Setup) error
 	Close() error
 
@@ -28,7 +28,7 @@ type Driver interface {
 	Start(ctx context.Context, agent string) error
 	// Trigger runs a schedule now, the same way as at its time.
 	Trigger(ctx context.Context, name string) error
-	Event(ctx context.Context, e team.NewEvent) error
+	Event(ctx context.Context, e spec.NewEvent) error
 
 	// Held lists tool calls that wait for the owner.
 	Held(context.Context) ([]Held, error)
@@ -41,14 +41,14 @@ type Driver interface {
 	// Native turns an action into the tool call that a model on this runtime
 	// would make. Without a tool, the text ends the turn. The action is empty
 	// when the script has nothing to do.
-	Native(agent string, a team.Action, p Prompt) (Native, error)
+	Native(agent string, a spec.Action, p Prompt) (Native, error)
 }
 
-// Setup is one team on one runtime. Dir is an empty folder for this run.
+// Setup is one system on one runtime. Dir is an empty folder for this run.
 type Setup struct {
-	Team  team.Team
-	Local team.Local
-	Dir   string
+	System spec.System
+	Local  spec.Local
+	Dir    string
 	// ToolsURL answers POST {ToolsURL}/{capability}/{tool} for a runtime that
 	// connects tools over plain HTTP. The local file has the MCP addresses.
 	ToolsURL string

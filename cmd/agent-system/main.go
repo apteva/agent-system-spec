@@ -1,4 +1,4 @@
-// Command team checks team files and tests runtimes.
+// Command agent-system checks agent system files and tests runtimes.
 package main
 
 import (
@@ -16,22 +16,22 @@ import (
 	"syscall"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 	"github.com/apteva/agent-system-spec/conformance"
 	"github.com/apteva/agent-system-spec/runtimes/apteva"
 	"github.com/apteva/agent-system-spec/runtimes/hermes"
 	"github.com/apteva/agent-system-spec/runtimes/openclaw"
 )
 
-const usage = `team check FILE...                             check documents
-team compare TEAM [LOCAL] RUNTIME              say what a runtime cannot do for a team
-team build -runtime NAME -dir DIR TEAM LOCAL   write the files for a runtime
-team test -runtime NAME [TEAM...]              test a runtime, or a team on it
+const usage = `agent-system check FILE...                               check documents
+agent-system compare SYSTEM [LOCAL] RUNTIME              say what a runtime cannot do for a system
+agent-system build -runtime NAME -dir DIR SYSTEM LOCAL   write the files for a runtime
+agent-system test -runtime NAME [SYSTEM...]              test a runtime, or a system on it
 `
 
 // runtime is one adapter.
 type runtime struct {
-	build  func(team.Team, team.Local, string) (map[string][]byte, error)
+	build  func(spec.System, spec.Local, string) (map[string][]byte, error)
 	driver func(command string) conformance.Driver
 }
 
@@ -82,16 +82,16 @@ func check(names []string) error {
 		var err error
 		switch {
 		case strings.Contains(name, ".quality."):
-			var t team.Team
-			if t, err = read(strings.Replace(name, ".quality.", ".team.", 1), team.Parse); err == nil {
-				_, err = read(name, t.ParseQuality)
+			var sys spec.System
+			if sys, err = read(strings.Replace(name, ".quality.", ".system.", 1), spec.Parse); err == nil {
+				_, err = read(name, sys.ParseQuality)
 			}
 		case strings.Contains(name, ".local."):
-			_, err = read(name, team.ParseLocal)
+			_, err = read(name, spec.ParseLocal)
 		case filepath.Base(name) == "runtime.yaml":
-			_, err = read(name, team.ParseRuntime)
+			_, err = read(name, spec.ParseRuntime)
 		default:
-			_, err = read(name, team.Parse)
+			_, err = read(name, spec.Parse)
 		}
 		if err == nil {
 			fmt.Println(name, "ok")
@@ -105,30 +105,30 @@ func compare(names []string) error {
 	if len(names) < 2 || len(names) > 3 {
 		return errors.New(usage)
 	}
-	t, err := read(names[0], team.Parse)
+	t, err := read(names[0], spec.Parse)
 	if err != nil {
 		return err
 	}
-	var l team.Local
+	var l spec.Local
 	if len(names) == 3 {
-		if l, err = read(names[1], team.ParseLocal); err != nil {
+		if l, err = read(names[1], spec.ParseLocal); err != nil {
 			return err
 		}
 	}
-	r, err := read(names[len(names)-1], team.ParseRuntime)
+	r, err := read(names[len(names)-1], spec.ParseRuntime)
 	if err != nil {
 		return err
 	}
 	found := r.Compare(t, l)
 	if len(found) == 0 {
-		fmt.Printf("%s runs this team exactly.\n", r.Name)
+		fmt.Printf("%s runs this system exactly.\n", r.Name)
 	}
 	for _, f := range found {
 		if !f.Blocks {
 			fmt.Println("note:", f)
 		}
 	}
-	return team.Blocked(found)
+	return spec.Blocked(found)
 }
 
 func build(args []string) error {
@@ -139,11 +139,11 @@ func build(args []string) error {
 	if f.NArg() != 2 || *dir == "" || !ok {
 		return errors.New(usage)
 	}
-	t, err := read(f.Arg(0), team.Parse)
+	t, err := read(f.Arg(0), spec.Parse)
 	if err != nil {
 		return err
 	}
-	l, err := read(f.Arg(1), team.ParseLocal)
+	l, err := read(f.Arg(1), spec.ParseLocal)
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func test(args []string) error {
 	parallel, verbose := f.Int("parallel", 2, "cases at the same time"), f.Bool("v", false, "show what the model saw")
 	slow := f.Float64("slow", 1, "multiply all time limits, for a busy computer")
 	asJSON := f.Bool("json", false, "print the results as JSON")
-	model := f.String("model", "", "a real model decides instead of the scripts. Its key is in TEAM_MODEL_KEY")
+	model := f.String("model", "", "a real model decides instead of the scripts. Its key is in AGENT_SYSTEM_MODEL_KEY")
 	modelURL := f.String("model-url", "https://api.openai.com/v1", "address with the OpenAI chat completions protocol")
 	session := f.String("model-session-header", "", "header for a stable session id, if the model service needs one")
 	params := map[string]any{}
@@ -213,11 +213,11 @@ func test(args []string) error {
 		if err != nil {
 			return err
 		}
-		b, err := os.ReadFile(strings.Replace(name, ".team.", ".quality.", 1))
+		b, err := os.ReadFile(strings.Replace(name, ".system.", ".quality.", 1))
 		if err != nil {
 			return err
 		}
-		list, err := conformance.Load(strings.TrimSuffix(filepath.Base(name), ".team.yaml"), a, b)
+		list, err := conformance.Load(strings.TrimSuffix(filepath.Base(name), ".system.yaml"), a, b)
 		if err != nil {
 			return err
 		}
@@ -226,10 +226,10 @@ func test(args []string) error {
 	var real *conformance.Real
 	if *model != "" {
 		if f.NArg() == 0 {
-			return errors.New("the cases of the specification test the runtime and need no model. Name a team file")
+			return errors.New("the cases of the specification test the runtime and need no model. Name an agent system file")
 		}
-		real = &conformance.Real{URL: *modelURL, Name: *model, Key: os.Getenv("TEAM_MODEL_KEY"), SessionHeader: *session}
-		_ = os.Unsetenv("TEAM_MODEL_KEY") // The runtime does not need it.
+		real = &conformance.Real{URL: *modelURL, Name: *model, Key: os.Getenv("AGENT_SYSTEM_MODEL_KEY"), SessionHeader: *session}
+		_ = os.Unsetenv("AGENT_SYSTEM_MODEL_KEY") // The runtime does not need it.
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

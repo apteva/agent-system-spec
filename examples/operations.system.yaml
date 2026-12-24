@@ -1,6 +1,6 @@
 # Uses every optional part.
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Customer desk
 id: org.example.desk
 version: 0.3.0

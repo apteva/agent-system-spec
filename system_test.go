@@ -1,4 +1,4 @@
-package agentteam
+package agentsystem
 
 import (
 	"encoding/json"
@@ -22,11 +22,11 @@ func example(t *testing.T, name string) string {
 func read(t *testing.T, name, text string) error {
 	switch {
 	case strings.HasSuffix(name, ".quality.yaml"):
-		team, err := Parse([]byte(example(t, strings.Replace(name, ".quality.", ".team.", 1))))
+		sys, err := Parse([]byte(example(t, strings.Replace(name, ".quality.", ".system.", 1))))
 		if err != nil {
 			return err
 		}
-		_, err = team.ParseQuality([]byte(text))
+		_, err = sys.ParseQuality([]byte(text))
 		return err
 	case strings.HasSuffix(name, ".local.yaml"):
 		_, err := ParseLocal([]byte(text))
@@ -63,24 +63,24 @@ func TestExamplesAndInvalidDocuments(t *testing.T) {
 }
 
 func TestResolveFillsParametersOnce(t *testing.T) {
-	team, err := Parse([]byte(example(t, "operations.team.yaml")))
+	sys, err := Parse([]byte(example(t, "operations.system.yaml")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := Local{Parameters: map[string]any{"language": "French"}, Models: map[string]Model{"strong": {Provider: "p", Model: "m"}},
 		Capabilities: map[string]Binding{"crm": {Native: map[string]any{"app": "crm"}}}}
-	got, err := team.Resolve(l)
+	got, err := sys.Resolve(l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Agents["lead"].Instructions != "Plan the day and answer in French." || got.Triggers["weekly"].Message != "Summarize the week in French." || !strings.Contains(got.Agent("desk").Instructions, "Write {{name}} where") {
 		t.Fatalf("%+v", got)
 	}
-	if !strings.Contains(team.Agents["lead"].Instructions, "{{language}}") {
+	if !strings.Contains(sys.Agents["lead"].Instructions, "{{language}}") {
 		t.Fatal("the original changed")
 	}
 	// A value is text, never another placeholder.
-	free, _ := Parse([]byte(strings.Replace(example(t, "office.team.yaml"), "entry:", "  other: {type: string, default: secret}\nentry:", 1)))
+	free, _ := Parse([]byte(strings.Replace(example(t, "office.system.yaml"), "entry:", "  other: {type: string, default: secret}\nentry:", 1)))
 	files := map[string]Binding{"files": {Native: map[string]any{"app": "storage"}}}
 	once, err := free.Resolve(Local{Parameters: map[string]any{"company": "{{other}}"}, Capabilities: files})
 	if err != nil || !strings.Contains(once.Agents["manager"].Instructions, "{{other}}") {
@@ -94,7 +94,7 @@ func TestResolveFillsParametersOnce(t *testing.T) {
 		"extra binding":  {Models: l.Models, Capabilities: map[string]Binding{"crm": l.Capabilities["crm"], "mail": l.Capabilities["crm"]}},
 		"required value": {},
 	} {
-		x := team
+		x := sys
 		if why == "required value" {
 			x, bad.Capabilities = free, files
 		}
@@ -105,12 +105,12 @@ func TestResolveFillsParametersOnce(t *testing.T) {
 }
 
 func TestEffectsAndContacts(t *testing.T) {
-	team, err := Parse([]byte(example(t, "operations.team.yaml")))
+	sys, err := Parse([]byte(example(t, "operations.system.yaml")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range [][4]string{{"desk", "crm", "find_customer", "allow"}, {"desk", "crm", "delete_customer", "ask"}, {"desk", "crm", "export_customers", "deny"}, {"desk", "crm", "other", "deny"}, {"lead", "crm", "find_customer", "deny"}} {
-		if got := team.Effect(c[0], c[1], c[2]); got != c[3] {
+		if got := sys.Effect(c[0], c[1], c[2]); got != c[3] {
 			t.Error(c, got)
 		}
 	}
@@ -118,18 +118,18 @@ func TestEffectsAndContacts(t *testing.T) {
 		from, action, to string
 		ok               bool
 	}{{"lead", "delegate", "desk", true}, {"desk", "send", "lead", false}, {"desk", "request", Owner, true}, {"desk", "delegate", Owner, false}, {"lead", "send", "lead", false}, {"lead", "send", "nobody", false}, {Owner, "send", "lead", false}} {
-		if team.MayContact(c.from, c.action, c.to) != c.ok {
+		if sys.MayContact(c.from, c.action, c.to) != c.ok {
 			t.Error(c)
 		}
 	}
-	if desk := team.Agent("desk"); desk.Result == nil || !slices.Equal(desk.Skills, []string{"tidy"}) || desk.Name != "desk" {
+	if desk := sys.Agent("desk"); desk.Result == nil || !slices.Equal(desk.Skills, []string{"tidy"}) || desk.Name != "desk" {
 		t.Fatalf("%+v", desk)
 	}
 }
 
 func TestCompareBlocksMissingSafeguards(t *testing.T) {
-	team, _ := Parse([]byte(example(t, "operations.team.yaml")))
-	needs := team.Needs()
+	sys, _ := Parse([]byte(example(t, "operations.system.yaml")))
+	needs := sys.Needs()
 	for _, f := range Features {
 		if _, ok := needs[f]; !ok {
 			t.Error("the example does not use", f)
@@ -139,26 +139,26 @@ func TestCompareBlocksMissingSafeguards(t *testing.T) {
 	for _, f := range Features {
 		full.Features[f] = Support{Level: Exact}
 	}
-	if got := full.Compare(team, Local{}); len(got) != 0 {
+	if got := full.Compare(sys, Local{}); len(got) != 0 {
 		t.Fatal(got)
 	}
 	full.Features["tool_ask"] = Support{Level: Approximate, Note: "asks for every tool"}
 	full.Features["effort"] = Support{Level: Approximate, Note: "ignored by some models"}
 	delete(full.Features, "schedules")
-	got := full.Compare(team, Local{})
+	got := full.Compare(sys, Local{})
 	if len(got) != 3 || !got[0].Blocks || got[0].Feature != "tool_ask" || !got[1].Blocks || got[1].Feature != "schedules" || got[2].Blocks {
 		t.Fatal(got)
 	}
 	// A person can accept a difference, never a gap.
-	got = full.Compare(team, Local{Accept: []string{"tool_ask", "schedules"}})
+	got = full.Compare(sys, Local{Accept: []string{"tool_ask", "schedules"}})
 	if got[0].Blocks || !got[1].Blocks || Blocked(got) == nil {
 		t.Fatal(got)
 	}
-	team.RequiredExtensions = []string{"ai.apteva"}
-	if got = full.Compare(team, Local{}); !got[len(got)-1].Blocks {
+	sys.RequiredExtensions = []string{"ai.apteva"}
+	if got = full.Compare(sys, Local{}); !got[len(got)-1].Blocks {
 		t.Fatal(got)
 	}
-	minimal, _ := Parse([]byte(example(t, "minimal.team.yaml")))
+	minimal, _ := Parse([]byte(example(t, "minimal.system.yaml")))
 	if n := minimal.Needs(); len(n) != 1 {
 		t.Fatal(n)
 	}
@@ -182,23 +182,23 @@ func TestSchemaAccepts(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, name := range []string{"minimal.team.yaml", "operations.team.yaml"} {
+	for _, name := range []string{"minimal.system.yaml", "operations.system.yaml"} {
 		b, _ := os.ReadFile("examples/" + name)
 		f.Add(b)
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		team, err := Parse(b)
+		sys, err := Parse(b)
 		if err != nil {
 			return
 		}
 		// What was read can be written and read again.
-		out, err := Marshal(team)
+		out, err := Marshal(sys)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Parse(out); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-		team.Needs()
+		sys.Needs()
 	})
 }

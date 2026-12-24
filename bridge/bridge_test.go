@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 const file = `
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Test
 agents:
   lead:
@@ -62,9 +62,9 @@ func (h *host) count(text string) (n int) {
 	return n
 }
 
-func start(t *testing.T, h *host, change func(*team.Team), path string) *Bridge {
+func start(t *testing.T, h *host, change func(*spec.System), path string) *Bridge {
 	t.Helper()
-	x, err := team.Parse([]byte(file))
+	x, err := spec.Parse([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestEndlessTalkAsksTheOwner(t *testing.T) {
 
 func TestBudgetHoldsNewWork(t *testing.T) {
 	h := &host{turn: func(string, string, string) (Turn, error) { return Turn{Text: "ok", Tokens: 60}, nil }}
-	b := start(t, h, func(x *team.Team) { x.Budget = &team.Budget{Tokens: 100, Period: "day"} }, filepath.Join(t.TempDir(), "s"))
+	b := start(t, h, func(x *spec.System) { x.Budget = &spec.Budget{Tokens: 100, Period: "day"} }, filepath.Join(t.TempDir(), "s"))
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	b.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
@@ -254,7 +254,7 @@ func TestOwnerQuestionsAndReminder(t *testing.T) {
 	h.turn = func(agent, _, text string) (Turn, error) {
 		switch {
 		case strings.Contains(text, "Order"):
-			_, err := b.call("lead", "ask", input{To: team.Owner, Message: "How many?"})
+			_, err := b.call("lead", "ask", input{To: spec.Owner, Message: "How many?"})
 			return Turn{}, err
 		case strings.Contains(text, "Twelve"):
 			return Turn{Text: "Ordered twelve."}, nil

@@ -3,12 +3,12 @@ package conformance
 import (
 	"testing"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 func TestAnswersFollowWhatHappened(t *testing.T) {
 	path := map[string]any{"path": "a.md"}
-	s := &tools{used: map[string]int{}, answers: map[string]map[string][]team.Answer{"files": {
+	s := &tools{used: map[string]int{}, answers: map[string]map[string][]spec.Answer{"files": {
 		"read":   {{After: "delete", Fails: "gone"}, {When: path, Returns: "text"}, {Fails: "unknown"}},
 		"delete": {{Fails: "busy", Times: 1}},
 	}}}

@@ -1,4 +1,4 @@
-"""Enforces the tool rules of an agent team file."""
+"""Enforces the tool rules of an agent system file."""
 
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ def decide(rules, tool, args):
     if effect == "ask":
         # Each call has its own key, so that one yes never covers another call.
         return {"action": "approve", "message": f"{name} {json.dumps(args)[:500]}", "rule_key": f"{name} {json.dumps(args, sort_keys=True)}"}
-    return {"action": "block", "message": f"The team file does not allow {name} for this agent."}
+    return {"action": "block", "message": f"The agent system file does not allow {name} for this agent."}
 
 
 def register(ctx):

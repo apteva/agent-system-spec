@@ -1,7 +1,7 @@
 {
-  "id": "team-guard",
-  "name": "Team guard",
-  "description": "Enforces the contacts and tool rules of an agent team file.",
+  "id": "agent-system-guard",
+  "name": "Agent system guard",
+  "description": "Enforces the contacts and tool rules of an agent system file.",
   "categories": ["other"],
   "activation": {"onStartup": true},
   "configSchema": {"type": "object", "properties": {"agents": {"type": "object"}}, "required": ["agents"], "additionalProperties": false}

@@ -393,7 +393,7 @@
       "properties": {
         "apiVersion": {
           "enum": [
-            "agentteam/v1alpha1"
+            "agent-system-spec/v1alpha1"
           ],
           "type": "string"
         },

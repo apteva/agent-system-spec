@@ -1,11 +1,11 @@
-apiVersion: agentteam/v1alpha1
-kind: Team
+apiVersion: agent-system-spec/v1alpha1
+kind: System
 name: Office
 id: org.example.office
 version: 1.0.0
 description: A manager who hands document work to a file manager.
 parameters:
-  company: {type: string, description: The company the team works for}
+  company: {type: string, description: The company the agents work for}
 entry: manager
 agents:
   manager:

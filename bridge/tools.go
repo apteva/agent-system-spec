@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	team "github.com/apteva/agent-system-spec"
+	spec "github.com/apteva/agent-system-spec"
 )
 
 type obj = map[string]any
@@ -20,8 +20,8 @@ var actions = map[string]string{"send_message": Send, "ask": Request, "hand_over
 // contacts lists whom an agent can reach with a kind of message.
 func (b *Bridge) contacts(agent, kind string) []string {
 	var out []string
-	for _, k := range append([]string{team.Owner}, slices.Sorted(maps.Keys(b.team.Agents))...) {
-		if b.team.MayContact(agent, kind, k) {
+	for _, k := range append([]string{spec.Owner}, slices.Sorted(maps.Keys(b.system.Agents))...) {
+		if b.system.MayContact(agent, kind, k) {
 			out = append(out, k)
 		}
 	}
@@ -46,7 +46,7 @@ func (b *Bridge) tools(agent string) []any {
 		}
 		var who []string
 		for _, k := range to {
-			if d := b.team.Agent(k).Description; k != team.Owner && d != "" {
+			if d := b.system.Agent(k).Description; k != spec.Owner && d != "" {
 				who = append(who, k+": "+d)
 			}
 		}
@@ -60,7 +60,7 @@ func (b *Bridge) tools(agent string) []any {
 	}
 	reply := obj{"message_id": text, "message": text, "failed": obj{"type": "boolean", "description": "True if you could not do it."}}
 	what := "Answer a message that asks you something or gives you work."
-	if s := b.team.Agent(agent).Result; s != nil {
+	if s := b.system.Agent(agent).Result; s != nil {
 		reply["data"] = s
 		what += " Finished work needs data."
 	}
@@ -107,7 +107,7 @@ func (b *Bridge) call(agent, name string, in input) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("unknown tool %s", name)
 	}
-	if !b.team.MayContact(agent, kind, in.To) {
+	if !b.system.MayContact(agent, kind, in.To) {
 		return "", fmt.Errorf("you may not contact %q this way. You can reach: %s", in.To, strings.Join(b.contacts(agent, kind), ", "))
 	}
 	if strings.TrimSpace(in.Message) == "" || kind == Delegate && strings.TrimSpace(in.Title) == "" {
@@ -117,7 +117,7 @@ func (b *Bridge) call(agent, name string, in input) (string, error) {
 	if topic != nil {
 		m.Cause, m.Chain = topic.ID, topic.Chain
 	}
-	if in.To == team.Owner {
+	if in.To == spec.Owner {
 		b.s.Said = append(b.s.Said, &Said{Agent: agent, Text: in.Message, Question: kind == Request, Open: kind == Request, Cause: m.Cause})
 		return "The owner can see it.", b.save()
 	}
@@ -138,7 +138,7 @@ func (b *Bridge) reply(agent string, in input) (string, error) {
 	if strings.TrimSpace(in.Message) == "" {
 		return "", errors.New("the message cannot be empty")
 	}
-	s := b.team.Agent(agent).Result
+	s := b.system.Agent(agent).Result
 	if s != nil && m.Kind == Delegate && !in.Failed {
 		if in.Data == nil {
 			return "", errors.New("finished work needs data")
@@ -162,7 +162,7 @@ func (b *Bridge) reply(agent string, in input) (string, error) {
 func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	agent := strings.Trim(r.URL.Path, "/")
 	w.Header().Set("Content-Type", "application/json")
-	if _, ok := b.team.Agents[agent]; !ok || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+b.Token(agent))) != 1 {
+	if _, ok := b.system.Agents[agent]; !ok || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+b.Token(agent))) != 1 {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}

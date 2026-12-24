@@ -8,7 +8,7 @@ const target = (key) => /^agent:([^:]+)/.exec(key ?? "")?.[1];
 export function decide(rules, agent, tool, params) {
   const own = Object.hasOwn(rules, agent ?? "") ? rules[agent] : undefined;
   const refuse = (blockReason) => ({ block: true, blockReason });
-  if (!own) return refuse("This agent is not part of the team.");
+  if (!own) return refuse("This agent is not part of the agent system.");
   if (tool === "sessions_yield") return undefined;
   if (tool === "sessions_spawn") {
     // A child with a label is a delegation, one without is a request. An agent
@@ -26,7 +26,7 @@ export function decide(rules, agent, tool, params) {
   }
   const effect = Object.hasOwn(own.tools, tool) ? own.tools[tool] : own.open.some((s) => tool.startsWith(s + "__")) ? "allow" : "deny";
   if (effect === "allow") return undefined;
-  if (effect !== "ask") return refuse(`The team file does not allow ${tool} for this agent.`);
+  if (effect !== "ask") return refuse(`The agent system file does not allow ${tool} for this agent.`);
   return {
     requireApproval: {
       title: `${agent}: ${tool}`.slice(0, 80),
@@ -72,9 +72,9 @@ export function wrong(schema, answer) {
 const FAILED = "FAILED:";
 
 export default definePluginEntry({
-  id: "team-guard",
-  name: "Team guard",
-  description: "Enforces the contacts and tool rules of an agent team file.",
+  id: "agent-system-guard",
+  name: "Agent system guard",
+  description: "Enforces the contacts and tool rules of an agent system file.",
   register(api) {
     const rules = api.pluginConfig.agents;
     const said = [];
@@ -99,7 +99,7 @@ export default definePluginEntry({
       if (item) item.status = event.outcome !== "ok" || item.text.startsWith(FAILED) || wrong(rules[item.agent]?.result, item.text) ? "failed" : "done";
     });
     api.registerHttpRoute({
-      path: "/team-guard/state",
+      path: "/agent-system-guard/state",
       auth: "gateway",
       match: "exact",
       handler: async (_req, res) => {

@@ -1,4 +1,4 @@
-package agentteam
+package agentsystem
 
 import (
 	"errors"
@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// Quality says how to test a team and how the team may change. Agents never
+// Quality says how to test a system and how the system may change. Agents never
 // receive it as instructions.
 type Quality struct {
-	APIVersion  string                `json:"apiVersion" yaml:"apiVersion" enum:"agentteam/v1alpha1"`
+	APIVersion  string                `json:"apiVersion" yaml:"apiVersion" enum:"agent-system-spec/v1alpha1"`
 	Kind        string                `json:"kind" yaml:"kind" enum:"Quality"`
 	Scenarios   map[string]Scenario   `json:"scenarios" yaml:"scenarios"`
 	Evaluations map[string]Evaluation `json:"evaluations,omitempty" yaml:"evaluations,omitempty"`
@@ -36,7 +36,7 @@ type Scenario struct {
 	Within string `json:"within,omitempty" yaml:"within,omitempty"`
 }
 
-// Step is one thing that happens to the team. Set exactly one field.
+// Step is one thing that happens to the system. Set exactly one field.
 type Step struct {
 	Send    *Message  `json:"send,omitempty" yaml:"send,omitempty"`
 	Trigger string    `json:"trigger,omitempty" yaml:"trigger,omitempty"`
@@ -163,7 +163,7 @@ type Judge struct {
 	MinimumScore int    `json:"minimum_score" yaml:"minimum_score" max:"100"`
 }
 
-// Changes controls how a running team may change. The team that runs now
+// Changes controls how a running system may change. The system that runs now
 // supplies the rules and tests for its successor.
 type Changes struct {
 	Mode      string   `json:"mode" yaml:"mode" enum:"manual,approval,automatic"`
@@ -173,14 +173,14 @@ type Changes struct {
 	Require []string `json:"require,omitempty" yaml:"require,omitempty"`
 }
 
-// ParseQuality reads the tests of a team and checks every reference.
-func (t Team) ParseQuality(data []byte) (Quality, error) {
+// ParseQuality reads the tests of a system and checks every reference.
+func (sys System) ParseQuality(data []byte) (Quality, error) {
 	var q Quality
 	if err := decode(data, &q); err != nil {
 		return q, err
 	}
 	for _, k := range slices.Sorted(maps.Keys(q.Scenarios)) {
-		if err := t.checkScenario(q.Scenarios[k]); err != nil {
+		if err := sys.checkScenario(q.Scenarios[k]); err != nil {
 			return q, fmt.Errorf("scenarios.%s: %w", k, err)
 		}
 	}
@@ -215,7 +215,7 @@ func (t Team) ParseQuality(data []byte) (Quality, error) {
 	return q, nil
 }
 
-func (t Team) checkScenario(s Scenario) error {
+func (sys System) checkScenario(s Scenario) error {
 	if len(s.Steps) == 0 || len(s.Expect) == 0 {
 		return errors.New("needs steps and expect")
 	}
@@ -225,19 +225,19 @@ func (t Team) checkScenario(s Scenario) error {
 		}
 	}
 	agent := func(k string) error {
-		if _, ok := t.Agents[k]; !ok {
+		if _, ok := sys.Agents[k]; !ok {
 			return fmt.Errorf("unknown agent %q", k)
 		}
 		return nil
 	}
 	tool := func(capability, name string) error {
-		if _, ok := t.Capabilities[capability].Tools[name]; !ok {
+		if _, ok := sys.Capabilities[capability].Tools[name]; !ok {
 			return fmt.Errorf("unknown tool %s of capability %q", name, capability)
 		}
 		return nil
 	}
 	anyTool := func(name string) error {
-		for _, c := range t.Capabilities {
+		for _, c := range sys.Capabilities {
 			if _, ok := c.Tools[name]; ok {
 				return nil
 			}
@@ -277,11 +277,11 @@ func (t Team) checkScenario(s Scenario) error {
 		case x.Approve != "" || x.Reject != "":
 			err = anyTool(x.Approve + x.Reject)
 		case x.Trigger != "":
-			if _, ok := t.Triggers[x.Trigger]; !ok {
+			if _, ok := sys.Triggers[x.Trigger]; !ok {
 				err = fmt.Errorf("unknown trigger %q", x.Trigger)
 			}
 		case x.Event != nil:
-			e, ok := t.Capabilities[x.Event.Capability].Events[x.Event.Name]
+			e, ok := sys.Capabilities[x.Event.Capability].Events[x.Event.Name]
 			if !ok {
 				err = fmt.Errorf("unknown event %q", x.Event.Name)
 			} else {
@@ -312,7 +312,7 @@ func (t Team) checkScenario(s Scenario) error {
 					}
 				}
 				if x.Returns != nil {
-					if err := t.Capabilities[capability].Tools[name].Output.Accepts(x.Returns); err != nil {
+					if err := sys.Capabilities[capability].Tools[name].Output.Accepts(x.Returns); err != nil {
 						return fmt.Errorf("tools.%s.%s: returns: %w", capability, name, err)
 					}
 				}
