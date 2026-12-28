@@ -722,7 +722,8 @@ type job struct {
 func (b *Bridge) due(agent string) (free, busy []job) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.s.Stopped[agent] {
+	// The owner hears about a used budget at once, not with the next message.
+	if b.s.Stopped[agent] || b.spent(agent) {
 		return nil, nil
 	}
 	var wait []*Message
@@ -730,9 +731,6 @@ func (b *Bridge) due(agent string) (free, busy []job) {
 		if m.To == agent && !m.Delivered && !m.Held && m.Status != "cancelled" && !slices.Contains(b.at[m.place()], m) && (m.Expires.IsZero() || m.Status == "working" || b.now().Before(m.Expires)) {
 			wait = append(wait, m)
 		}
-	}
-	if len(wait) == 0 || b.spent(agent) {
-		return nil, nil
 	}
 	slices.SortStableFunc(wait, func(x, y *Message) int {
 		switch {
