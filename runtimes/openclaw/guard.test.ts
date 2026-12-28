@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test"
 
 mock.module("openclaw/plugin-sdk/plugin-entry", () => ({ definePluginEntry: (x: unknown) => x }))
-const { Work, decide, jobs } = await import("./guard/index.js")
+const { Talk, Work, decide, jobs } = await import("./guard/index.js")
 
 const rules = {
   manager: { send: [], request: [], delegate: ["files"], tools: {}, open: [] },
@@ -79,4 +79,24 @@ test("scheduled work that breaks or misses its data has failed", () => {
     work.answered("s", text, ok, s)
     expect(work.all[0].status).toBe("failed")
   }
+})
+
+test("the owner decides after very many messages", () => {
+  const talk = new Talk()
+  const send = (now: number, agent = "lead", tool = "sessions_send") => talk.ask(agent, tool, { message: "Hi" }, now)
+  for (let i = 0; i < 200; i++) expect(send(i)).toBeUndefined()
+  expect(send(300, "desk")).toBeUndefined()
+  expect(send(300, "lead", "docs__read")).toBeUndefined()
+  send(300)!.onResolution("deny")
+  expect(send(301)!.title).toBe("lead sent 200 messages in an hour")
+  send(302)!.onResolution("allow-once")
+  expect(send(303)).toBeUndefined()
+  for (let i = 0; i < 199; i++) send(304)
+  expect(send(305)).toBeDefined()
+  expect(send(305 + 60 * 60_000)).toBeUndefined()
+})
+
+test("an agent can only list and cancel its helpers", () => {
+  expect(decide(rules, "lead", "subagents", { action: "cancel", runId: "r" })).toBeUndefined()
+  expect(decide(rules, "lead", "subagents", { action: "steer" }).block).toBe(true)
 })

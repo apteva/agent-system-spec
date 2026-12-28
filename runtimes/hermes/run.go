@@ -76,7 +76,8 @@ func start(ctx context.Context, command, dir string, sys spec.System, l spec.Loc
 	h.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	out[".env"] = fmt.Appendf(nil, "API_SERVER_ENABLED=true\nAPI_SERVER_PORT=%d\nAPI_SERVER_KEY=%s\n", port, rand.Text())
 	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
-		h.keys[k] = rand.Text()
+		// Hermes knows a message again only if it comes with the same key.
+		h.keys[k] = h.Token("hermes " + k)
 		out["profiles/"+k+"/.env"] = fmt.Appendf(nil, "API_SERVER_KEY=%s\nAGENT_SYSTEM_BRIDGE_URL=http://%s\nAGENT_SYSTEM_BRIDGE_TOKEN=%s\n%s", h.keys[k], tools.Addr(), h.Token(k), secrets(sys.Agent(k), l, env))
 	}
 	for name, b := range out {
@@ -244,11 +245,51 @@ type run struct {
 	} `json:"pending_controls"`
 }
 
+// goOn stands for a message that the agent already has.
+func goOn(id string) string {
+	return fmt.Sprintf("The system was restarted while you worked on the last message (%s). The chat shows what you have done. Do not do any of it again. If something is missing, finish it now.", id)
+}
+
+// got says whether the last message in the chat of the agent is this one, or
+// the request to go on with it.
+func (h *Hermes) got(ctx context.Context, agent, id, text string) (bool, error) {
+	var page struct {
+		Data []struct {
+			Role    string
+			Content any
+		}
+	}
+	if err := h.call(ctx, agent, http.MethodGet, "/api/sessions/agent-"+agent+"/messages?order=latest&limit=200", "", nil, &page); err != nil {
+		if strings.Contains(err.Error(), ": 404 ") {
+			return false, nil // The run was cut short before the chat began.
+		}
+		return false, err
+	}
+	last := ""
+	for _, m := range page.Data {
+		if s, ok := m.Content.(string); ok && m.Role == "user" {
+			last = s
+		}
+	}
+	return strings.Contains(last, text) || strings.Contains(last, goOn(id)), nil
+}
+
 // Turn runs an agent on a message. The key makes a second call with the same
 // id return the first run.
 func (h *Hermes) Turn(ctx context.Context, agent, id, text string) (bridge.Turn, error) {
 	for try := 1; ; try++ {
 		key := fmt.Sprintf("%s-%s-%d", agent, id, try)
+		if try > 1 {
+			// A restart cut the run short. A second copy of the message would
+			// make the agent begin again.
+			seen, err := h.got(ctx, agent, id, text)
+			if err != nil {
+				return bridge.Turn{}, err
+			}
+			if seen {
+				key, text = key+"-on", goOn(id)
+			}
+		}
 		var r run
 		if err := h.call(ctx, agent, http.MethodPost, "/v1/runs", key, obj{"input": text, "session_id": "agent-" + agent}, &r); err != nil {
 			return bridge.Turn{}, err
@@ -267,7 +308,7 @@ func (h *Hermes) Turn(ctx context.Context, agent, id, text string) (bridge.Turn,
 		case r.Status == "completed":
 			return turn, nil
 		case r.Status != "failed" && try < 3:
-			continue // A restart cut the run short. The chat shows what was done.
+			continue
 		}
 		return turn, fmt.Errorf("%w: %s %v", bridge.ErrFailed, r.Status, r.Error)
 	}

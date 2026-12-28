@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	spec "github.com/apteva/agent-system-spec"
 )
@@ -33,8 +34,15 @@ type toolCall struct {
 }
 
 func (s *tools) call(capability, name string, input map[string]any) (any, string) {
+	out, failed, takes := s.answer(capability, name, input)
+	time.Sleep(takes)
+	return out, failed
+}
+
+func (s *tools) answer(capability, name string, input map[string]any) (out any, failed string, takes time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ok := map[string]any{"ok": true}
 	tool := strings.TrimSuffix(name, Suffix)
 	s.calls = append(s.calls, toolCall{Capability: capability, Tool: tool, Input: input})
 	now := len(s.calls) - 1
@@ -60,10 +68,14 @@ func (s *tools) call(capability, name string, input map[string]any) (any, string
 		if a.Fails == "" {
 			s.used[capability+"/"+tool]++
 		}
-		return a.Returns, a.Fails
+		takes, _ = time.ParseDuration(a.Takes)
+		if a.Returns == nil && a.Fails == "" {
+			a.Returns = ok
+		}
+		return a.Returns, a.Fails, takes
 	}
 	s.used[capability+"/"+tool]++
-	return map[string]any{"ok": true}, ""
+	return ok, "", 0
 }
 
 // includes reports whether every wanted value is present.

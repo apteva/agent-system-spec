@@ -202,7 +202,11 @@ function scenario(sys: System, s: Scenario) {
   const one = (x: object, what: string) => fail(Object.keys(x).length !== 1, `${what} has exactly one field`)
   const check = (c: Check) => {
     one(c, 'a check')
-    for (const x of [c.received, c.not_received, c.answered, c.asked, c.work]) if (x) agent(x.agent)
+    for (const x of [c.received, c.not_received, c.answered, c.asked]) {
+      fail(x?.after && x !== c.received, 'after belongs to received')
+      if (x && (x.agent || x !== c.asked)) agent(x.agent ?? '')
+    }
+    if (c.work) agent(c.work.agent)
     for (const x of [c.called, c.not_called]) if (x) tool(x.capability, x.tool)
     if (c.held) anyTool(c.held)
   }
@@ -214,14 +218,18 @@ function scenario(sys: System, s: Scenario) {
     if (x.answer) agent(x.answer.to)
     if (x.stop ?? x.start) agent((x.stop ?? x.start)!)
     if (x.approve ?? x.reject) anyTool((x.approve ?? x.reject)!)
+    if (x.remove) agent(x.remove)
     if (x.trigger) need(sys.triggers, x.trigger, 'trigger')
+    if (x.miss) { need(sys.triggers, x.miss, 'schedule'); fail(!sys.triggers![x.miss].schedule, x.miss + ' has no schedule') }
     if (x.event) { need(sys.capabilities, x.event.capability, 'capability'); need(sys.capabilities![x.event.capability].events, x.event.name, 'event') }
     if (x.await) { check(x.await); fail(x.await.not_called || x.await.not_received, 'await something that happens') }
   }
   for (const [c, tools] of Object.entries(s.tools ?? {})) for (const [k, answers] of Object.entries(tools)) {
     tool(c, k)
     answers.forEach((a: Answer) => {
-      fail([a.returns != null, a.fails, a.from].filter(Boolean).length !== 1, 'set one of returns, fails and from')
+      const n = [a.returns != null, a.fails, a.from].filter(Boolean).length
+      fail(a.takes && !/^(\d+(ms|s|m))+$/.test(a.takes), 'takes must be a time such as 5s')
+      fail(n > 1 || !n && !a.takes, 'set one of returns, fails and from')
       for (const other of [a.after, a.from]) if (other) tool(c, other)
       const output = sys.capabilities![c].tools![k].output
       fail(a.returns != null && output && !ajv.validate(output, a.returns), 'the answer does not fit the output of the tool')
@@ -233,6 +241,7 @@ function scenario(sys: System, s: Scenario) {
     for (const a of line.do) {
       one(a, 'an action')
       if (a.call) tool(a.call.capability, a.call.tool)
+      if (a.as_owner) agent(a.as_owner.to)
       const x = a.send ?? a.request ?? a.delegate
       if (x && x.to !== owner) agent(x.to)
     }

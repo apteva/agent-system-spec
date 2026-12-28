@@ -104,7 +104,7 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 		workers := append(slices.Clone(c.Request), c.Delegate...)
 		slices.Sort(workers)
 		workers = list(slices.Compact(workers))
-		allow, open, tools := []string{"sessions_send", "sessions_spawn", "sessions_yield"}, []string{}, obj{}
+		allow, open, tools := []string{"sessions_send", "sessions_spawn", "sessions_yield", "subagents"}, []string{}, obj{}
 		for _, cap := range a.Capabilities {
 			if len(sys.Capabilities[cap].Tools) == 0 {
 				open = append(open, cap)

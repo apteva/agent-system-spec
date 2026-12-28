@@ -43,6 +43,12 @@ type Step struct {
 	Event   *NewEvent `json:"event,omitempty" yaml:"event,omitempty"`
 	Stop    string    `json:"stop,omitempty" yaml:"stop,omitempty"`
 	Start   string    `json:"start,omitempty" yaml:"start,omitempty"`
+	// Restart stops the whole runtime at once and starts it again.
+	Restart bool `json:"restart,omitempty" yaml:"restart,omitempty"`
+	// Miss names a schedule. The runtime is off while its time passes.
+	Miss string `json:"miss,omitempty" yaml:"miss,omitempty"`
+	// Remove takes an agent out of the running system.
+	Remove string `json:"remove,omitempty" yaml:"remove,omitempty"`
 	// Approve and Reject decide a tool call that waits for the owner.
 	Approve string `json:"approve,omitempty" yaml:"approve,omitempty"`
 	Reject  string `json:"reject,omitempty" yaml:"reject,omitempty"`
@@ -73,6 +79,8 @@ type Answer struct {
 	From string `json:"from,omitempty" yaml:"from,omitempty"`
 	// Times limits how often it is used. Zero means always.
 	Times int `json:"times,omitempty" yaml:"times,omitempty"`
+	// Takes is how long the tool works before it answers, such as 5s.
+	Takes string `json:"takes,omitempty" yaml:"takes,omitempty"`
 }
 
 // Line is a fixed decision: once the agent sees this text, it does this.
@@ -80,6 +88,8 @@ type Line struct {
 	Agent string   `json:"agent" yaml:"agent"`
 	When  string   `json:"when" yaml:"when"`
 	Do    []Action `json:"do" yaml:"do"`
+	// Repeat does it again each time the text arrives in a new message.
+	Repeat bool `json:"repeat,omitempty" yaml:"repeat,omitempty"`
 }
 
 // Action is one thing that an agent does. Set exactly one field.
@@ -89,6 +99,11 @@ type Action struct {
 	Delegate *Outgoing `json:"delegate,omitempty" yaml:"delegate,omitempty"`
 	Reply    *Reply    `json:"reply,omitempty" yaml:"reply,omitempty"`
 	Call     *Call     `json:"call,omitempty" yaml:"call,omitempty"`
+	// Cancel withdraws the delegated work with this title.
+	Cancel string `json:"cancel,omitempty" yaml:"cancel,omitempty"`
+	// AsOwner tries to answer what another agent asked the owner. No runtime
+	// may let it.
+	AsOwner *Message `json:"as_owner,omitempty" yaml:"as_owner,omitempty"`
 }
 type Outgoing struct {
 	To      string `json:"to" yaml:"to"`
@@ -126,8 +141,11 @@ type Check struct {
 	Work *WorkCheck `json:"work,omitempty" yaml:"work,omitempty"`
 }
 type Text struct {
-	Agent    string `json:"agent" yaml:"agent"`
+	// Agent may be left out with asked. Then any agent will do.
+	Agent    string `json:"agent,omitempty" yaml:"agent,omitempty"`
 	Contains string `json:"contains" yaml:"contains"`
+	// After is text that the agent must have received before. Only with received.
+	After string `json:"after,omitempty" yaml:"after,omitempty"`
 }
 type ToolCheck struct {
 	Capability string         `json:"capability" yaml:"capability"`
@@ -256,6 +274,12 @@ func (sys System) checkScenario(s Scenario) error {
 		}
 		for _, x := range []*Text{c.Received, c.NotReceived, c.Answered, c.Asked} {
 			if x != nil {
+				if x.After != "" && x != c.Received {
+					return errors.New("after belongs to received")
+				}
+				if x.Agent == "" && x == c.Asked {
+					return nil
+				}
 				return agent(x.Agent)
 			}
 		}
@@ -282,9 +306,15 @@ func (sys System) checkScenario(s Scenario) error {
 			err = agent(x.Stop + x.Start)
 		case x.Approve != "" || x.Reject != "":
 			err = anyTool(x.Approve + x.Reject)
+		case x.Remove != "":
+			err = agent(x.Remove)
 		case x.Trigger != "":
 			if _, ok := sys.Triggers[x.Trigger]; !ok {
 				err = fmt.Errorf("unknown trigger %q", x.Trigger)
+			}
+		case x.Miss != "":
+			if sys.Triggers[x.Miss].Schedule == nil {
+				err = fmt.Errorf("unknown schedule %q", x.Miss)
 			}
 		case x.Event != nil:
 			e, ok := sys.Capabilities[x.Event.Capability].Events[x.Event.Name]
@@ -315,7 +345,13 @@ func (sys System) checkScenario(s Scenario) error {
 						n++
 					}
 				}
-				if n != 1 {
+				if x.Takes != "" {
+					// Without an answer of its own, the tool returns {ok: true}.
+					if d, err := time.ParseDuration(x.Takes); err != nil || d <= 0 || d > time.Minute {
+						return fmt.Errorf("tools.%s.%s: takes must be a time up to 1m, such as 5s", capability, name)
+					}
+				}
+				if n > 1 || n == 0 && x.Takes == "" {
 					return fmt.Errorf("tools.%s.%s: set one of returns, fails and from", capability, name)
 				}
 				for field, other := range map[string]string{"after": x.After, "from": x.From} {
@@ -346,6 +382,8 @@ func (sys System) checkScenario(s Scenario) error {
 				err = errors.New("an action has exactly one field")
 			case a.Call != nil:
 				err = errors.Join(err, tool(a.Call.Capability, a.Call.Tool))
+			case a.AsOwner != nil:
+				err = errors.Join(err, agent(a.AsOwner.To))
 			case a.Reply == nil:
 				for _, x := range []*Outgoing{a.Send, a.Request, a.Delegate} {
 					if x != nil && x.To != Owner {

@@ -1,0 +1,7 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Costs
+agents:
+  lead:
+    instructions: You answer greetings.
+    budget: {cost_usd: 0.01, period: day}

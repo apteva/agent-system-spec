@@ -349,3 +349,78 @@ func TestWorkWithoutAnAnswerFails(t *testing.T) {
 		})
 	}
 }
+
+func TestARemovedAgentIsReported(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "bridge.json")
+	team := func(desk string) spec.System {
+		sys, err := spec.Parse([]byte("apiVersion: agent-system-spec/v1alpha1\nkind: System\nname: T\nagents:\n" + desk))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sys
+	}
+	b, err := New(team("  lead: {instructions: L., communication: {delegate: [desk]}}\n  desk: {instructions: D.}\n"), nil, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.call("lead", "hand_over", input{To: "desk", Title: "Count", Message: "Count it."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Message("desk", "Hello."); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // The second start has nothing left to tell.
+		if b, err = New(team("  lead: {instructions: L.}\n"), nil, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := b.Work()
+	last := b.s.Messages[len(b.s.Messages)-1]
+	if len(w) != 1 || w[0].Status != "failed" || len(b.s.Messages) != 3 || last.To != "lead" || !strings.Contains(last.Text, "desk is no longer part") {
+		t.Fatalf("%+v %+v", w, last)
+	}
+	if said := b.Said(); len(said) != 1 || !strings.Contains(said[0].Text, "Hello.") {
+		t.Fatalf("the owner was not told: %+v", said)
+	}
+}
+
+func TestOnlyMatchingEventsReachAnAgent(t *testing.T) {
+	sys, err := spec.Parse([]byte(`apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: T
+agents: {clerk: {instructions: C., capabilities: [archive]}}
+capabilities: {archive: {events: {document.created: {}, document.deleted: {}}}}
+triggers:
+  work: {agent: clerk, event: {capability: archive, names: [document.created], match: {folder: invoices, size: 3}}, title: Check, message: New.}
+  note: {agent: clerk, event: {capability: archive, names: [document.deleted]}, message: Gone.}
+  off: {agent: clerk, event: {capability: archive, names: [document.created]}, message: Off., paused: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(sys, nil, filepath.Join(t.TempDir(), "bridge.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		name    string
+		payload map[string]any
+		want    int
+	}{
+		{"document.created", nil, 0},
+		{"document.created", map[string]any{"folder": "invoices"}, 0},
+		{"document.created", map[string]any{"folder": "letters", "size": 3}, 0},
+		{"document.created", map[string]any{"folder": "invoices", "size": 3, "name": "a.pdf"}, 1},
+		{"document.deleted", nil, 2},
+	} {
+		if err := b.Event("archive", x.name, x.payload); err != nil || len(b.s.Messages) != x.want {
+			t.Fatalf("%s %v: %d messages, %v", x.name, x.payload, len(b.s.Messages), err)
+		}
+	}
+	if m := b.s.Messages[0]; m.Kind != Delegate || m.Title != "Check" || !strings.Contains(m.Text, "a.pdf") {
+		t.Fatalf("%+v", m)
+	}
+	if b.Event("archive", "document.moved", nil) == nil || b.Event("mail", "document.created", nil) == nil {
+		t.Fatal("an unknown event was accepted")
+	}
+}

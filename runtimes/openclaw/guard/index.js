@@ -10,6 +10,8 @@ export function decide(rules, agent, tool, params) {
   const refuse = (blockReason) => ({ block: true, blockReason });
   if (!own) return refuse("This agent is not part of the agent system.");
   if (tool === "sessions_yield") return undefined;
+  // OpenClaw lets an agent see and cancel only the work that it gave away itself.
+  if (tool === "subagents" && !own.full) return ["list", "cancel"].includes(params.action ?? "list") ? undefined : refuse("You may only list and cancel work.");
   // OpenClaw as it comes: only the tools that the file lists have rules.
   if (own.full && tool !== "sessions_spawn" && !Object.hasOwn(own.tools, tool)) return undefined;
   if (tool === "sessions_spawn") {
@@ -73,6 +75,34 @@ export function wrong(schema, answer) {
   }
 }
 const FAILED = "FAILED:";
+
+/** Talk counts what each agent starts with others. Two agents could keep each other busy for ever. */
+export class Talk {
+  #sent = new Map(); // Times of the messages in the last hour, by agent.
+
+  /** ask returns the question for the owner once an agent has sent very many messages. */
+  ask(agent, tool, params, now = Date.now()) {
+    if (tool !== "sessions_send" && tool !== "sessions_spawn") return undefined;
+    const sent = (this.#sent.get(agent) ?? []).filter((t) => now - t < HOUR_MS);
+    this.#sent.set(agent, sent);
+    if (sent.length < MOST) {
+      sent.push(now);
+      return undefined;
+    }
+    return {
+      title: `${agent} sent ${sent.length} messages in an hour`.slice(0, 80),
+      description: `This can be a loop, or simply a lot of work. Allow ${MOST} more messages? The next one: ${String(params.message ?? params.task ?? "")}`.slice(0, 500),
+      severity: "warning",
+      allowedDecisions: ["allow-once", "deny"],
+      timeoutMs: 600_000,
+      onResolution: (decision) => {
+        if (decision === "allow-once") this.#sent.set(agent, []);
+      },
+    };
+  }
+}
+const HOUR_MS = 60 * 60_000;
+const MOST = 200;
 const OWNED = "agent-system:";
 
 /** jobs turns the schedules of the agent system file into OpenClaw jobs. */
@@ -101,8 +131,8 @@ export class Work {
   all = [];
   #children = new Map(); // Session of a helper to the session that waits for it.
 
-  start(session, agent, title, schedule) {
-    const item = { agent, title, status: "working", text: "", schedule };
+  start(session, agent, title, schedule, run) {
+    const item = { run, agent, title, status: "working", text: "", schedule };
     this.items.set(session, item);
     this.all.push(item);
     if (this.all.length > 1000) this.all.shift();
@@ -154,7 +184,12 @@ export default definePluginEntry({
     const runs = {}; // How often each schedule came up, also when it was skipped.
     const work = new Work();
     const titled = new Map(schedules.filter((s) => s.title).map((s) => [`agent:${s.agent}:agent-system-${s.name}`, s]));
-    api.on("before_tool_call", (event, ctx) => decide(rules, ctx.agentId, event.toolName, event.params));
+    const talk = new Talk();
+    api.on("before_tool_call", (event, ctx) => {
+      const rule = decide(rules, ctx.agentId, event.toolName, event.params);
+      const requireApproval = rule?.block ? undefined : talk.ask(ctx.agentId, event.toolName, event.params);
+      return requireApproval ? { ...rule, requireApproval } : rule;
+    });
     api.on("cron_reconciled", async (_event, ctx) => {
       const cron = ctx.getCron?.();
       if (!cron) return;
@@ -176,7 +211,7 @@ export default definePluginEntry({
       { eligibleTriggers: ["cron"] },
     );
     api.on("subagent_spawned", (event, ctx) => {
-      work.start(event.childSessionKey, event.agentId, event.label ?? "");
+      work.start(event.childSessionKey, event.agentId, event.label ?? "", undefined, event.runId);
       work.spawned(event.childSessionKey, ctx.requesterSessionKey);
     });
     api.on("before_agent_finalize", (event, ctx) => {
@@ -193,7 +228,7 @@ export default definePluginEntry({
     api.on("subagent_ended", (event) => {
       work.ended(event.targetSessionKey);
       const item = work.items.get(event.targetSessionKey);
-      if (item) item.status = work.result(item, event.outcome === "ok", rules[item.agent]?.result);
+      if (item) item.status = event.outcome === "killed" ? "cancelled" : work.result(item, event.outcome === "ok", rules[item.agent]?.result);
     });
     api.registerHttpRoute({
       path: "/agent-system-guard/state",

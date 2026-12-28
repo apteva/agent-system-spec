@@ -16,4 +16,4 @@ features:
   owner_messages: {level: approximate, note: "A question is a normal answer in the chat. OpenClaw does not keep it open."}
   work_status: {level: exact}
   results: {level: approximate, note: "Wrong data goes back to the agent a few times. After that the requester sees it as failed work."}
-  loop_limit: {level: approximate, note: "OpenClaw limits depth and repeated calls. It does not ask the owner."}
+  loop_limit: {level: exact, note: "200 messages of one agent in an hour, then the owner is asked. A restart of OpenClaw begins a new count."}

@@ -62,3 +62,12 @@ scenarios:
       - {agent: lead, when: Write the report for this week, do: [{reply: {message: The report is written.}}]}
     expect:
       - work: {agent: lead, title: Weekly report, status: done, times: 2}
+  missed:
+    description: A time that passed while the runtime was off counts once.
+    covers: [TRIG-3]
+    within: 7m
+    steps: [{miss: weekly}]
+    script:
+      - {agent: lead, when: Write the report, do: [{reply: {message: The late report is ready.}}]}
+    expect:
+      - work: {agent: lead, title: Weekly report, status: done, times: 1}

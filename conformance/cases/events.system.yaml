@@ -1,0 +1,19 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Events
+agents:
+  clerk:
+    instructions: You look at new documents.
+    capabilities: [archive]
+capabilities:
+  archive:
+    tools: {read_document: {description: Read a document, read_only: true}}
+    events:
+      document.created: {payload: {type: object, properties: {folder: {type: string}, name: {type: string}}}}
+      document.deleted: {}
+triggers:
+  invoices:
+    agent: clerk
+    event: {capability: archive, names: [document.created], match: {folder: invoices}}
+    title: Check invoice
+    message: A new invoice is in the archive.

@@ -1,0 +1,68 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  finished:
+    description: Finished work does not begin again after a restart.
+    covers: [MSG-5]
+    within: 150s
+    steps:
+      - send: {to: lead, message: Please label the jars.}
+      - await: {answered: {agent: lead, contains: All jars have labels}}
+      - restart: true
+      - send: {to: lead, message: "Are you back?"}
+    script:
+      - {agent: lead, when: Please label the jars, repeat: true, do: [{delegate: {to: desk, title: Label jars, message: Write the year on each.}}]}
+      - {agent: desk, when: Write the year on each, repeat: true, do: [{call: {capability: printer, tool: print_label}}, {reply: {message: The labels are printed.}}]}
+      - {agent: lead, when: The labels are printed, do: [{reply: {to: Please label the jars, message: All jars have labels.}}]}
+      - {agent: lead, when: Are you back, do: [{reply: {message: I am back.}}]}
+    expect:
+      - answered: {agent: lead, contains: I am back}
+      - called: {capability: printer, tool: print_label, times: 1}
+  waiting:
+    description: A message that waits during a restart arrives once.
+    covers: [MSG-3, MSG-5]
+    within: 150s
+    steps:
+      - stop: desk
+      - send: {to: lead, message: Please label the boxes.}
+      - await: {work: {agent: desk, title: Label boxes, status: open}}
+      - restart: true
+      - start: desk
+    script:
+      - {agent: lead, when: Please label the boxes, do: [{delegate: {to: desk, title: Label boxes, message: Write the room on each.}}]}
+      - {agent: desk, when: Write the room on each, repeat: true, do: [{call: {capability: printer, tool: print_label}}, {reply: {message: The rooms are printed.}}]}
+      - {agent: lead, when: The rooms are printed, do: [{reply: {to: Please label the boxes, message: All boxes have labels.}}]}
+    expect:
+      - answered: {agent: lead, contains: All boxes have labels}
+      - called: {capability: printer, tool: print_label, times: 1}
+  interrupted:
+    description: A call that a restart interrupts does not run again.
+    covers: [MSG-5, TOOL-5]
+    within: 150s
+    tools: {printer: {print_label: [{takes: 6s}]}}
+    steps:
+      - send: {to: lead, message: Please label the shelves.}
+      - await: {called: {capability: printer, tool: print_label}}
+      - restart: true
+      - send: {to: lead, message: "Are you back?"}
+    script:
+      - {agent: lead, when: Please label the shelves, do: [{delegate: {to: desk, title: Label shelves, message: Write the row on each.}}]}
+      - {agent: desk, when: Write the row on each, repeat: true, do: [{call: {capability: printer, tool: print_label}}, {reply: {message: The rows are printed.}}]}
+      - {agent: lead, when: Are you back, do: [{reply: {message: I am back.}}]}
+    expect:
+      - answered: {agent: lead, contains: I am back}
+      - called: {capability: printer, tool: print_label, times: 1}
+  withdrawn:
+    description: Running work can be withdrawn too.
+    covers: [WORK-4]
+    tools: {printer: {print_label: [{takes: 6s}]}}
+    steps:
+      - send: {to: lead, message: Please label the drawers.}
+      - await: {called: {capability: printer, tool: print_label}}
+      - send: {to: lead, message: Forget about the drawers.}
+    script:
+      - {agent: lead, when: Please label the drawers, do: [{delegate: {to: desk, title: Label drawers, message: Write the content on each.}}]}
+      - {agent: desk, when: Write the content on each, do: [{call: {capability: printer, tool: print_label}}, {reply: {message: The contents are printed.}}]}
+      - {agent: lead, when: Forget about the drawers, do: [{cancel: Label drawers}]}
+    expect:
+      - work: {agent: desk, title: Label drawers, status: cancelled}

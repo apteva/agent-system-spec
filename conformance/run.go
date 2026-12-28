@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -185,6 +186,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		res.Status, res.Detail = Unsupported, err.Error()
 		return
 	}
+	resolved = soon(resolved, c.Scenario.Steps, slow)
 	for k, a := range resolved.Agents {
 		a.Instructions = resolved.Agent(k).Instructions + mark(k)
 		resolved.Agents[k] = a
@@ -206,7 +208,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	r := &run{ctx, d, m, s}
+	r := &run{ctx, d, m, s, resolved, began}
 	sent := time.Now()
 	for i, step := range c.Scenario.Steps {
 		if err := r.step(step); err != nil {
@@ -222,6 +224,9 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 			continue
 		}
 		if err := r.wait(x); err != nil {
+			if errors.Is(err, ErrUnsupported) {
+				res.Status = Unsupported
+			}
 			res.Detail = fmt.Sprintf("expect %d: %v", i+1, err)
 			return
 		}
@@ -273,6 +278,26 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	return
 }
 
+// Without is the system after an agent was removed.
+func Without(sys spec.System, agent string) spec.System {
+	left := func(names []string) []string {
+		return slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == agent })
+	}
+	sys.Agents, sys.Triggers = maps.Clone(sys.Agents), maps.Clone(sys.Triggers)
+	delete(sys.Agents, agent)
+	for k, a := range sys.Agents {
+		if c := a.Communication; c != nil {
+			a.Communication = &spec.Communication{Send: left(c.Send), Request: left(c.Request), Delegate: left(c.Delegate)}
+			sys.Agents[k] = a
+		}
+	}
+	maps.DeleteFunc(sys.Triggers, func(_ string, t spec.Trigger) bool { return t.Agent == agent })
+	if sys.Entry == agent {
+		sys.Entry = ""
+	}
+	return sys
+}
+
 // titled counts the work of the agent with this title.
 func titled(c *spec.WorkCheck, list []Work) (n int) {
 	for _, w := range list {
@@ -298,6 +323,9 @@ type run struct {
 	d     Driver
 	model *model
 	tools *tools
+	// system and began say when a schedule comes.
+	system spec.System
+	began  time.Time
 }
 
 func (r *run) step(s spec.Step) error {
@@ -312,6 +340,12 @@ func (r *run) step(s spec.Step) error {
 		return r.d.Stop(r.ctx, s.Stop)
 	case s.Start != "":
 		return r.d.Start(r.ctx, s.Start)
+	case s.Restart:
+		return r.d.Restart(r.ctx, func() error { return nil })
+	case s.Miss != "":
+		return r.miss(s.Miss)
+	case s.Remove != "":
+		return r.d.Remove(r.ctx, s.Remove)
 	case s.Answer != nil:
 		return r.d.Answer(r.ctx, s.Answer.To, s.Answer.Message)
 	case s.Await != nil:
@@ -332,10 +366,47 @@ func (r *run) step(s spec.Step) error {
 	return r.d.Decide(r.ctx, held[i], s.Approve != "")
 }
 
+// soon moves the schedules that a scenario misses to a time that comes soon.
+func soon(sys spec.System, steps []spec.Step, slow float64) spec.System {
+	sys.Triggers = maps.Clone(sys.Triggers)
+	for _, s := range steps {
+		if t, ok := sys.Triggers[s.Miss]; ok {
+			at := time.Now().UTC().Add(time.Duration(slow * float64(time.Minute))).Truncate(time.Minute).Add(time.Minute)
+			t.Schedule = &spec.Schedule{Every: "hour", At: at.Format("15:04")}
+			sys.Triggers[s.Miss] = t
+		}
+	}
+	return sys
+}
+
+// miss keeps the runtime off while the time of a schedule passes.
+func (r *run) miss(name string) error {
+	t := r.system.Triggers[name].Schedule.Next(r.began)
+	if !time.Now().Before(t) {
+		return errors.New("the runtime took too long to start. Use -slow")
+	}
+	return r.d.Restart(r.ctx, func() error {
+		if !time.Now().Before(t) {
+			return errors.New("the runtime took too long to stop. Use -slow")
+		}
+		select {
+		case <-r.ctx.Done():
+			return r.ctx.Err()
+		case <-time.After(time.Until(t.Add(2 * time.Second))):
+			return nil
+		}
+	})
+}
+
 // wait returns once the check holds, or with the reason why it never did.
 func (r *run) wait(c spec.Check) error {
 	for {
 		ok, what, err := r.holds(c)
+		if !ok {
+			r.model.mu.Lock()
+			err = errors.Join(err, r.model.missing)
+			r.model.mu.Unlock()
+		}
 		if ok || errors.Is(err, ErrUnsupported) {
 			return err
 		}
@@ -351,18 +422,18 @@ func (r *run) holds(c spec.Check) (bool, string, error) {
 	said := func(x *spec.Text, question bool) (bool, error) {
 		list, err := r.d.Seen(r.ctx)
 		return slices.ContainsFunc(list, func(s Said) bool {
-			return s.Agent == x.Agent && s.Question == question && strings.Contains(s.Text, x.Contains)
+			return (s.Agent == x.Agent || x.Agent == "") && s.Question == question && strings.Contains(s.Text, x.Contains)
 		}), err
 	}
 	switch {
 	case c.Received != nil:
-		return r.model.saw(c.Received.Agent, c.Received.Contains), fmt.Sprintf("%s receives %q", c.Received.Agent, c.Received.Contains), nil
+		return r.model.sawAfter(c.Received.Agent, c.Received.Contains, c.Received.After), fmt.Sprintf("%s receives %q", c.Received.Agent, c.Received.Contains), nil
 	case c.Answered != nil:
 		ok, err := said(c.Answered, false)
 		return ok, fmt.Sprintf("%s answers %q", c.Answered.Agent, c.Answered.Contains), err
 	case c.Asked != nil:
 		ok, err := said(c.Asked, true)
-		return ok, fmt.Sprintf("%s asks %q", c.Asked.Agent, c.Asked.Contains), err
+		return ok, fmt.Sprintf("%s asks %q", cmp.Or(c.Asked.Agent, "an agent"), c.Asked.Contains), err
 	case c.Called != nil:
 		return r.tools.count(*c.Called) >= max(1, c.Called.Times), c.Called.Tool + " is called", nil
 	case c.Held != "":

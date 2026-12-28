@@ -4,6 +4,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -48,6 +49,7 @@ const (
 	Notice   = "notice"
 
 	schedule = "@schedule"
+	event    = "@event"
 	system   = "@system"
 )
 
@@ -137,7 +139,36 @@ func New(sys spec.System, host Host, file string) (*Bridge, error) {
 	for k := range sys.Agents {
 		b.wake[k] = make(chan struct{}, 1)
 	}
+	if err := b.dropRemoved(); err != nil {
+		return nil, err
+	}
 	return b, b.save()
+}
+
+// dropRemoved ends what waits for agents that the system no longer has, and
+// tells whoever sent it.
+func (b *Bridge) dropRemoved() error {
+	for _, m := range slices.Clone(b.s.Messages) {
+		open := m.Status == "open" || m.Status == "working"
+		if _, ok := b.system.Agents[m.To]; ok || m.Delivered && !open {
+			continue
+		}
+		m.Delivered = true
+		if open {
+			m.Status = "failed"
+		}
+		text := fmt.Sprintf("%s is no longer part of the system, so nobody will handle %s: %s", m.To, m.ID, first(m.Title, m.Text))
+		if _, ok := b.system.Agents[m.From]; !ok {
+			if strings.HasPrefix(m.From, "@") {
+				b.s.Said = append(b.s.Said, &Said{Agent: m.To, Text: text})
+			}
+			continue
+		}
+		if err := b.add(&Message{From: system, To: m.From, Kind: Notice, Cause: m.Cause, Chain: m.Chain, Text: text}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Token identifies one agent to the bridge.
@@ -348,6 +379,46 @@ func (b *Bridge) trigger(name string) error {
 	return b.add(m)
 }
 
+// Event tells the bridge that something happened outside. Only triggers that
+// list the name react, and only if all their match values are in the payload.
+func (b *Bridge) Event(capability, name string, payload map[string]any) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.system.Capabilities[capability].Events[name]; !ok {
+		return fmt.Errorf("the capability %q has no event %q", capability, name)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(b.system.Triggers)) {
+		x := b.system.Triggers[k]
+		if x.Event == nil || x.Paused || x.Event.Capability != capability || !slices.Contains(x.Event.Names, name) || !matches(payload, x.Event.Match) {
+			continue
+		}
+		m := &Message{From: event, To: x.Agent, Kind: Send, Trigger: k, Text: strings.TrimSpace(fmt.Sprintf("%s\n\n%s: %s", x.Message, name, raw))}
+		if x.Title != "" {
+			m.Kind, m.Title = Delegate, x.Title
+		}
+		if err := b.add(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func matches(have, want map[string]any) bool {
+	for k, v := range want {
+		x, ok := have[k]
+		a, _ := json.Marshal(x)
+		c, _ := json.Marshal(v)
+		if !ok || !bytes.Equal(a, c) {
+			return false
+		}
+	}
+	return true
+}
+
 // runSchedules runs what is due. Times that passed while the bridge was off
 // count once.
 func (b *Bridge) runSchedules() {
@@ -505,7 +576,7 @@ func (b *Bridge) finish(agent string, m *Message, turn Turn, failed error) {
 			break
 		}
 		_ = b.add(&Message{From: agent, To: topic.From, Kind: Answer, Text: text, Replies: topic.ID, Chain: topic.Chain})
-	case topic.From == spec.Owner || topic.From == schedule && topic.Kind == Send:
+	case topic.From == spec.Owner || (topic.From == schedule || topic.From == event) && topic.Kind == Send:
 		if text != "" {
 			b.s.Said = append(b.s.Said, &Said{Agent: agent, Text: text})
 		}

@@ -26,6 +26,11 @@ type Driver interface {
 	// returns ErrUnsupported.
 	Stop(ctx context.Context, agent string) error
 	Start(ctx context.Context, agent string) error
+	// Restart stops the whole runtime, calls off while nothing runs, and starts
+	// it again with everything it has stored.
+	Restart(ctx context.Context, off func() error) error
+	// Remove takes an agent out of the running system.
+	Remove(ctx context.Context, agent string) error
 	// Trigger runs a schedule now, the same way as at its time.
 	Trigger(ctx context.Context, name string) error
 	Event(ctx context.Context, e spec.NewEvent) error
@@ -40,7 +45,8 @@ type Driver interface {
 
 	// Native turns an action into the tool call that a model on this runtime
 	// would make. Without a tool, the text ends the turn. The action is empty
-	// when the script has nothing to do.
+	// when the script has nothing to do. ErrUnsupported says that no model on
+	// this runtime can do it.
 	Native(agent string, a spec.Action, p Prompt) (Native, error)
 }
 

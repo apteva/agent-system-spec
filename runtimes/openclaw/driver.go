@@ -41,6 +41,9 @@ type Driver struct {
 	in      io.Writer
 	answers chan answer
 	next    int
+	port    int
+	// before is what the guard saw before the last restart. It forgets that.
+	before state
 }
 
 func (d *Driver) Runtime() spec.Runtime { return Runtime() }
@@ -79,7 +82,14 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	d.env = append(os.Environ(), "HOME="+s.Dir, "OPENCLAW_STATE_DIR="+state, "OPENCLAW_CONFIG_PATH="+filepath.Join(state, "openclaw.json"),
 		"OPENCLAW_GATEWAY_TOKEN="+d.token, fmt.Sprintf("OPENCLAW_GATEWAY_PORT=%d", port), "OPENCLAW_SKIP_CHANNELS=1", "AGENT_SYSTEM_TEST_KEY=test", "NO_COLOR=1",
 		"NODE_COMPILE_CACHE="+filepath.Join(os.TempDir(), "agent-system-openclaw-cache"))
-	log, err := os.Create(filepath.Join(s.Dir, "gateway.log"))
+	d.port = port
+	return d.launch(ctx)
+}
+
+// launch starts OpenClaw and waits until it answers.
+func (d *Driver) launch(ctx context.Context) error {
+	s, port := d.setup, d.port
+	log, err := os.OpenFile(filepath.Join(s.Dir, "gateway.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -94,7 +104,17 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	go func() { d.done <- d.cmd.Wait(); _ = log.Close() }()
 	for {
 		if _, err := d.state(ctx); err == nil {
-			return d.connect(ctx)
+			if err := d.connect(ctx); err != nil {
+				return err
+			}
+			for k, t := range d.setup.System.Triggers {
+				if t.Schedule != nil {
+					if _, err := d.job(ctx, k); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		}
 		select {
 		case err := <-d.done:
@@ -149,6 +169,20 @@ func (d *Driver) Close() error {
 	return nil
 }
 
+func (d *Driver) Restart(ctx context.Context, off func() error) error {
+	var err error
+	if d.before, err = d.state(ctx); err != nil {
+		return err
+	}
+	if err := errors.Join(d.Close(), off()); err != nil {
+		return err
+	}
+	return d.launch(ctx)
+}
+
+// Remove has nothing to show: without stopped agents, no message waits.
+func (d *Driver) Remove(context.Context, string) error { return conformance.ErrUnsupported }
+
 func (d *Driver) http(ctx context.Context, method, path string, in, out any, headers map[string]string) error {
 	b, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, method, d.url+path, bytes.NewReader(b))
@@ -174,7 +208,7 @@ func (d *Driver) http(ctx context.Context, method, path string, in, out any, hea
 
 type state struct {
 	Said []struct{ Agent, Text string }
-	Work []struct{ Agent, Title, Status, Text string }
+	Work []struct{ Run, Agent, Title, Status, Text string }
 	Runs map[string]int
 }
 
@@ -182,6 +216,7 @@ func (d *Driver) state(ctx context.Context) (s state, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = d.http(ctx, http.MethodGet, "/agent-system-guard/state", nil, &s, nil)
+	s.Said, s.Work = slices.Concat(d.before.Said, s.Said), slices.Concat(d.before.Work, s.Work)
 	return s, err
 }
 
@@ -279,35 +314,41 @@ func (d *Driver) Answer(ctx context.Context, agent, text string) error {
 func (d *Driver) Stop(context.Context, string) error  { return conformance.ErrUnsupported }
 func (d *Driver) Start(context.Context, string) error { return conformance.ErrUnsupported }
 
-// Trigger runs the job of a schedule now, and returns once the run has started
-// or was skipped.
-func (d *Driver) Trigger(ctx context.Context, name string) error {
-	wait := func() error {
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("OpenClaw did not run %s: %w", name, ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-			return nil
-		}
-	}
-	id := ""
-	for id == "" {
+// job finds the job of a schedule. The guard adds the jobs while OpenClaw starts.
+func (d *Driver) job(ctx context.Context, name string) (string, error) {
+	for {
 		var list struct {
 			Jobs []struct{ ID, DeclarationKey string }
 		}
 		if err := d.call(ctx, "cron.list", map[string]any{"includeDisabled": true}, &list); err != nil {
-			return err
+			return "", err
 		}
 		for _, j := range list.Jobs {
 			if strings.HasPrefix(j.DeclarationKey, "agent-system:"+name+":") {
-				id = j.ID
+				return j.ID, nil
 			}
 		}
-		if id == "" { // The guard adds the jobs while OpenClaw starts.
-			if err := wait(); err != nil {
-				return err
-			}
+		if err := wait(ctx, name); err != nil {
+			return "", err
 		}
+	}
+}
+
+func wait(ctx context.Context, name string) error {
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("OpenClaw did not run %s: %w", name, ctx.Err())
+	case <-time.After(100 * time.Millisecond):
+		return nil
+	}
+}
+
+// Trigger runs the job of a schedule now, and returns once the run has started
+// or was skipped.
+func (d *Driver) Trigger(ctx context.Context, name string) error {
+	id, err := d.job(ctx, name)
+	if err != nil {
+		return err
 	}
 	before, err := d.state(ctx)
 	if err != nil {
@@ -333,7 +374,7 @@ func (d *Driver) Trigger(ctx context.Context, name string) error {
 				return nil
 			}
 		}
-		if err := wait(); err != nil {
+		if err := wait(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -341,7 +382,7 @@ func (d *Driver) Trigger(ctx context.Context, name string) error {
 		if s, err := d.state(ctx); err != nil || s.Runs[id] > before.Runs[id] {
 			return err
 		}
-		if err := wait(); err != nil {
+		if err := wait(ctx, name); err != nil {
 			return err
 		}
 	}
@@ -350,12 +391,19 @@ func (d *Driver) Event(context.Context, spec.NewEvent) error {
 	return conformance.ErrUnsupported
 }
 
+type approval struct {
+	ID      string
+	Request struct{ ToolName, AgentID, Title string }
+}
+
+func (d *Driver) approvals(ctx context.Context) (list []approval, err error) {
+	err = d.call(ctx, "plugin.approval.list", map[string]any{}, &list)
+	return list, err
+}
+
 func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
-	var list []struct {
-		ID      string
-		Request struct{ ToolName, AgentID string }
-	}
-	if err := d.call(ctx, "plugin.approval.list", map[string]any{}, &list); err != nil {
+	list, err := d.approvals(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var out []conformance.Held
@@ -378,6 +426,16 @@ func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
 	var out []conformance.Said
 	for _, x := range s.Said {
 		out = append(out, conformance.Said{Agent: x.Agent, Text: x.Text, Question: strings.HasSuffix(strings.TrimSpace(x.Text), "?")})
+	}
+	if err != nil {
+		return out, err
+	}
+	// The guard asks about very many messages with a held call.
+	list, err := d.approvals(ctx)
+	for _, x := range list {
+		if strings.HasPrefix(x.Request.ToolName, "sessions_") {
+			out = append(out, conformance.Said{Agent: x.Request.AgentID, Text: x.Request.Title, Question: true})
+		}
 	}
 	return out, err
 }
@@ -420,6 +478,21 @@ func (d *Driver) Native(_ string, a spec.Action, _ conformance.Prompt) (conforma
 		n.Tool, n.Args = "sessions_spawn", map[string]any{"agentId": a.Request.To, "task": a.Request.Message}
 	case a.Delegate != nil:
 		n.Tool, n.Args = "sessions_spawn", map[string]any{"agentId": a.Delegate.To, "task": a.Delegate.Message, "label": a.Delegate.Title}
+	case a.Cancel != "":
+		s, err := d.state(d.ctx)
+		if err != nil {
+			return n, err
+		}
+		for _, x := range s.Work {
+			if x.Title == a.Cancel {
+				n.Tool, n.Args = "subagents", map[string]any{"action": "cancel", "runId": x.Run}
+				return n, nil
+			}
+		}
+		return n, fmt.Errorf("no work %q", a.Cancel)
+	case a.AsOwner != nil:
+		// No tool answers for the owner. A message to the chat comes closest.
+		n.Tool, n.Args = "sessions_send", map[string]any{"sessionKey": "agent:" + a.AsOwner.To + ":main", "message": a.AsOwner.Message, "timeoutSeconds": 0}
 	case a.Call != nil:
 		n.Tool, n.Args = a.Call.Capability+"__"+d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool), a.Call.Input
 	}

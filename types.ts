@@ -36,8 +36,9 @@ export interface NewEvent {
   payload?: Record<string, unknown>
 }
 export interface Text {
-  agent: string
+  agent?: string
   contains: string
+  after?: string
 }
 export interface ToolCheck {
   capability: string
@@ -69,6 +70,9 @@ export interface Step {
   event?: NewEvent
   stop?: string
   start?: string
+  restart?: boolean
+  miss?: string
+  remove?: string
   approve?: string
   reject?: string
   answer?: Message
@@ -81,6 +85,7 @@ export interface Answer {
   fails?: string
   from?: string
   times?: number
+  takes?: string
 }
 export interface Outgoing {
   to: string
@@ -104,11 +109,14 @@ export interface Action {
   delegate?: Outgoing
   reply?: Reply
   call?: Call
+  cancel?: string
+  as_owner?: Message
 }
 export interface Line {
   agent: string
   when: string
   do: Action[]
+  repeat?: boolean
 }
 export interface Scenario {
   description?: string

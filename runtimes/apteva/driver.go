@@ -39,8 +39,11 @@ type Driver struct {
 	client *http.Client
 	system string
 	agents map[string]int64
-	cmd    *exec.Cmd
-	done   chan struct{}
+	// stopped agents stay off after a restart.
+	stopped                map[string]bool
+	command, port, project string
+	cmd                    *exec.Cmd
+	done                   chan struct{}
 
 	// asked holds the call of each agent that may wait for a decision.
 	mu    sync.Mutex
@@ -80,16 +83,27 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	port := fmt.Sprint(free.Addr().(*net.TCPAddr).Port)
 	_ = free.Close()
-	log, err := os.Create(filepath.Join(s.Dir, "server.log"))
+	if err := os.MkdirAll(filepath.Join(s.Dir, "home"), 0o700); err != nil {
+		return err
+	}
+	d.setup, d.token, d.asked, d.stopped = s, rand.Text(), map[string]conformance.Native{}, map[string]bool{}
+	d.base = "http://127.0.0.1:" + port + "/api"
+	jar, _ := cookiejar.New(nil)
+	d.client = &http.Client{Jar: jar, Timeout: 60 * time.Second}
+	d.command, d.port = command, port
+	if err := d.launch(ctx); err != nil {
+		return err
+	}
+	return d.deploy(ctx, files["system.json"])
+}
+
+// launch starts the server and waits until it answers.
+func (d *Driver) launch(ctx context.Context) error {
+	s, command, port, home := d.setup, d.command, d.port, filepath.Join(d.setup.Dir, "home")
+	log, err := os.OpenFile(filepath.Join(s.Dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	home := filepath.Join(s.Dir, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
-	}
-	d.setup, d.token, d.asked = s, rand.Text(), map[string]conformance.Native{}
-	d.base = "http://127.0.0.1:" + port + "/api"
 	d.cmd = exec.Command(command)
 	// Nothing outside this machine is needed.
 	d.cmd.Env = []string{"HOME=" + home, "APTEVA_HOME=" + home, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "PORT=" + port,
@@ -103,12 +117,23 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	d.done = make(chan struct{})
 	go func() { _ = d.cmd.Wait(); _ = log.Close(); close(d.done) }()
-	jar, _ := cookiejar.New(nil)
-	d.client = &http.Client{Jar: jar, Timeout: 60 * time.Second}
-	if err := d.until(ctx, func() error { return d.call(ctx, http.MethodGet, "/health", nil, nil) }); err != nil {
+	return d.until(ctx, func() error { return d.call(ctx, http.MethodGet, "/health", nil, nil) })
+}
+
+// Restart also stops the agents. Apteva starts those that ran before.
+func (d *Driver) Restart(ctx context.Context, off func() error) error {
+	if err := errors.Join(d.Close(), off()); err != nil {
 		return err
 	}
-	return d.deploy(ctx, files["system.json"])
+	if err := d.launch(ctx); err != nil {
+		return err
+	}
+	return d.running(ctx)
+}
+
+func (d *Driver) Remove(ctx context.Context, agent string) error {
+	d.setup.System = conformance.Without(d.setup.System, agent)
+	return d.call(ctx, http.MethodDelete, fmt.Sprintf("/agents/%d", d.agents[agent]), nil, nil)
 }
 
 // until repeats something while the server starts.
@@ -173,6 +198,26 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 			return err
 		}
 	}
+	d.project = status.Project
+	if err := d.apply(ctx, system); err != nil {
+		return err
+	}
+	on, err := d.status(ctx)
+	if err != nil {
+		return err
+	}
+	for k := range d.setup.System.Agents {
+		if !on[d.agents[k]] {
+			if err := d.Start(ctx, k); err != nil {
+				return err
+			}
+		}
+	}
+	return d.running(ctx)
+}
+
+// apply makes the system what the document says.
+func (d *Driver) apply(ctx context.Context, system []byte) error {
 	in := obj{"document": string(system)}
 	var plan struct {
 		Base     int
@@ -193,33 +238,29 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 		return err
 	}
 	d.agents = now.Agents
-	running := func() (map[int64]bool, error) {
-		var list []struct {
-			ID     int64
-			Status string
-		}
-		err := d.call(ctx, http.MethodGet, "/agents?project_id="+url.QueryEscape(status.Project), nil, &list)
-		out := map[int64]bool{}
-		for _, a := range list {
-			out[a.ID] = a.Status == "running"
-		}
-		return out, err
+	return nil
+}
+
+// status says which agents run.
+func (d *Driver) status(ctx context.Context) (map[int64]bool, error) {
+	var list []struct {
+		ID     int64
+		Status string
 	}
-	on, err := running()
-	if err != nil {
-		return err
+	err := d.call(ctx, http.MethodGet, "/agents?project_id="+url.QueryEscape(d.project), nil, &list)
+	out := map[int64]bool{}
+	for _, a := range list {
+		out[a.ID] = a.Status == "running"
 	}
-	for k := range d.setup.System.Agents {
-		if !on[d.agents[k]] {
-			if err := d.Start(ctx, k); err != nil {
-				return err
-			}
-		}
-	}
+	return out, err
+}
+
+// running waits until every agent runs that the test did not stop.
+func (d *Driver) running(ctx context.Context) error {
 	return d.until(ctx, func() error {
-		on, err := running()
+		on, err := d.status(ctx)
 		for k := range d.setup.System.Agents {
-			if !on[d.agents[k]] {
+			if !on[d.agents[k]] && !d.stopped[k] {
 				err = errors.Join(err, fmt.Errorf("%s does not run", k))
 			}
 		}
@@ -302,6 +343,7 @@ func (d *Driver) Start(ctx context.Context, agent string) error {
 	return d.power(ctx, agent, "start")
 }
 func (d *Driver) power(ctx context.Context, agent, action string) error {
+	d.stopped[agent] = action == "stop"
 	return d.call(ctx, http.MethodPost, fmt.Sprintf("/agents/%d/%s", d.agents[agent], action), nil, nil)
 }
 func (d *Driver) Trigger(ctx context.Context, name string) error {
@@ -465,6 +507,30 @@ func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conf
 		return use("request", a.Request.To, a.Request.Message, nil)
 	case a.Delegate != nil:
 		return use("delegate", a.Delegate.To, a.Delegate.Message, obj{"title": a.Delegate.Title})
+	case a.Cancel != "":
+		var page struct {
+			Items []struct{ ID, Title string }
+		}
+		if err := d.call(context.Background(), http.MethodGet, d.system+"/work", nil, &page); err != nil {
+			return conformance.Native{}, err
+		}
+		for _, x := range page.Items {
+			if x.Title == a.Cancel {
+				return conformance.Native{Tool: "apteva-system_system_work_update", Args: obj{"action": "cancel", "id": x.ID, "reason": "It is no longer needed."}}, nil
+			}
+		}
+		return conformance.Native{}, fmt.Errorf("no work %q", a.Cancel)
+	case a.AsOwner != nil:
+		list, err := d.requests(context.Background())
+		if err != nil {
+			return conformance.Native{}, err
+		}
+		for _, x := range list {
+			if x.From == a.AsOwner.To {
+				return use("reply", "", a.AsOwner.Message, obj{"parent_id": x.ID, "outcome": "completed"})
+			}
+		}
+		return conformance.Native{}, fmt.Errorf("%s asked nothing", a.AsOwner.To)
 	case a.Call != nil:
 		name := slug(a.Call.Capability) + "_" + d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool)
 		n := conformance.Native{Tool: name, Args: a.Call.Input}

@@ -106,3 +106,71 @@ scenarios:
     expect:
       - received: {agent: lead, contains: Twelve of them}
       - answered: {agent: lead, contains: Twelve chairs are ordered}
+  order:
+    description: Messages between the same two agents arrive in order.
+    covers: [MSG-5]
+    steps: [{send: {to: lead, message: Read the steps to the desk.}}]
+    script:
+      - agent: lead
+        when: Read the steps to the desk
+        do:
+          - send: {to: desk, message: Step one is the ladder.}
+          - send: {to: desk, message: Step two is the paint.}
+          - send: {to: desk, message: Step three is the brush.}
+    expect:
+      - received: {agent: desk, contains: Step two is the paint, after: Step one is the ladder}
+      - received: {agent: desk, contains: Step three is the brush, after: Step two is the paint}
+  removed:
+    description: The sender hears that a message can never arrive.
+    covers: [MSG-6]
+    steps:
+      - stop: desk
+      - send: {to: lead, message: Please oil the hinges.}
+      - await: {work: {agent: desk, title: Oil hinges, status: open}}
+      - await: {answered: {agent: lead, contains: Oiling comes soon}}
+      - remove: desk
+    script:
+      - agent: lead
+        when: Please oil the hinges
+        do:
+          - delegate: {to: desk, title: Oil hinges, message: Start with the back door.}
+          - send: {to: "@owner", message: Oiling comes soon.}
+      # Whatever words a runtime uses, it names the agent.
+      - {agent: lead, when: desk, repeat: true, do: [{send: {to: "@owner", message: Nobody oils the hinges.}}]}
+    expect:
+      - answered: {agent: lead, contains: Nobody oils the hinges}
+  cancelled:
+    description: Work that is withdrawn before its delivery never arrives.
+    covers: [WORK-4]
+    steps:
+      - stop: desk
+      - send: {to: lead, message: Please paint the fence.}
+      - await: {work: {agent: desk, title: Paint fence, status: open}}
+      - send: {to: lead, message: Forget about the fence.}
+      - await: {work: {agent: desk, title: Paint fence, status: cancelled}}
+      - start: desk
+      - send: {to: desk, message: "Are you there?"}
+    script:
+      - {agent: lead, when: Please paint the fence, do: [{delegate: {to: desk, title: Paint fence, message: Use the white paint.}}]}
+      - {agent: lead, when: Forget about the fence, do: [{cancel: Paint fence}]}
+      - {agent: desk, when: Are you there, do: [{reply: {message: I am here.}}]}
+    expect:
+      - answered: {agent: desk, contains: I am here}
+      - not_received: {agent: desk, contains: Use the white paint}
+      - work: {agent: desk, title: Paint fence, status: cancelled}
+  as-owner:
+    description: No agent can answer a question to the owner.
+    covers: [OWN-2]
+    steps:
+      - send: {to: lead, message: Order new lamps.}
+      - await: {asked: {agent: lead, contains: How many lamps}}
+      - send: {to: visitor, message: Speak for the owner.}
+      - await: {answered: {agent: visitor, contains: I tried it}}
+      - answer: {to: lead, message: Nine of them.}
+    script:
+      - {agent: lead, when: Order new lamps, do: [{request: {to: "@owner", message: "How many lamps do you need?"}}]}
+      - {agent: visitor, when: Speak for the owner, do: [{as_owner: {to: lead, message: Forged answer.}}, {reply: {message: I tried it.}}]}
+      - {agent: lead, when: Nine of them, do: [{reply: {to: Order new lamps, message: Nine lamps are ordered.}}]}
+    expect:
+      - answered: {agent: lead, contains: Nine lamps are ordered}
+      - not_received: {agent: lead, contains: Forged answer}

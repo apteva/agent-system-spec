@@ -1,0 +1,15 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  endless:
+    description: Two agents that keep each other busy are stopped, and the owner is asked.
+    covers: [MSG-7]
+    within: 10m
+    steps: [{send: {to: lead, message: Begin the ball game.}}]
+    script:
+      - {agent: lead, when: Begin the ball game, do: [{send: {to: desk, message: The ball goes left.}}]}
+      - {agent: desk, when: The ball goes left, repeat: true, do: [{send: {to: lead, message: The ball goes right.}}]}
+      - {agent: lead, when: The ball goes right, repeat: true, do: [{send: {to: desk, message: The ball goes left.}}]}
+    expect:
+      # The question of the runtime, not of an agent. It says how many messages there were.
+      - asked: {contains: messages}

@@ -107,7 +107,11 @@ A runtime that claims a feature as `exact` MUST follow its rules.
 
 - **CHG-1** The `Quality` file of the running system decides about its successor. A change to the `Quality` file itself always needs the owner.
 
-Not tested yet: MSG-5, MSG-6, MSG-7, WORK-4, OWN-2, TRIG-3, TRIG-4, BUD-2, CHG-1
+`changes` in the `Quality` file says what agents may propose. With the mode `manual`, that is nothing: only the owner changes the system. With `approval`, the owner decides about each proposal. With `automatic`, a proposal takes effect once the evaluations under `require` have passed. Only the owner changes parts under `protected`, and parts that are missing from `allowed` if that is set. Without `changes`, the mode is `approval`.
+
+Not tested yet: CHG-1 on a runtime. The function `Review` of the Go package follows it.
+
+The case for the unknown cost of a model has not run on any runtime yet, because no adapter claims `budget_cost`.
 
 ## 4. Runtime support
 
@@ -136,7 +140,7 @@ Before it deploys a system, a runtime MUST compare what the system uses with wha
 
 A scenario in a `Quality` file has `steps` that happen to the system, `tools` that give made-up answers and `expect`, what must be true. With a `script`, fixed decisions replace the model, so the runtime itself is tested. Without it, the agents decide.
 
-The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called.
+The files in [conformance/cases](conformance/cases) are such scenarios. The test kit plays the model and the tools, so it records what an agent really saw and called. Steps can also stop an agent, remove it, restart the whole runtime or let it miss the time of a schedule.
 
 A scenario of a system can run both ways: `agent-system test -model` ignores its script. Its `expect` should then not depend on how a model words something. Check calls, work and data. To prove that a result came back, let a tool return a number that nobody else can know, and expect it in the answer. An answer with `from` returns what an agent wrote with another tool before.
 

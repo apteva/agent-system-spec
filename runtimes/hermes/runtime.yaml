@@ -12,6 +12,7 @@ features:
   work_status: {level: exact}
   results: {level: exact}
   schedules: {level: exact}
+  events: {level: exact, note: "The program that starts the bridge passes the events on."}
   budget_tokens: {level: exact, note: "A turn that already runs is finished."}
   loop_limit: {level: exact}
   tools: {level: exact, note: "MCP servers only."}

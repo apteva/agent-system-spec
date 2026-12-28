@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -29,6 +30,7 @@ type model struct {
 	received map[string][]string // By agent, each text once.
 	offered  map[string][]string // Tool names by agent.
 	log      strings.Builder
+	missing  error // An action that no model on this runtime can do.
 	use      Usage
 	open     int // Calls that a real model answers now.
 	last     time.Time
@@ -189,8 +191,18 @@ func (m *model) decide(in chatRequest) Native {
 	sees := func(text string) bool {
 		return slices.ContainsFunc(p.Messages, func(s string) bool { return strings.Contains(s, text) })
 	}
+	// New is what came after the last step of the agent.
+	arrived := ""
+	for _, x := range slices.Backward(in.Messages) {
+		if x.Role == "assistant" {
+			break
+		}
+		if x.Role == "user" {
+			arrived += unescape(plain(x.Content)) + "\n"
+		}
+	}
 	for i, line := range m.script {
-		if line.Agent == agent && !m.fired[i] && sees(line.When) {
+		if line.Agent == agent && (!m.fired[i] && sees(line.When) || line.Repeat && strings.Contains(arrived, line.When)) {
 			m.fired[i] = true
 			m.queues = append(m.queues, &queue{agent, line.When, slices.Clone(line.Do)})
 		}
@@ -208,6 +220,9 @@ func (m *model) decide(in chatRequest) Native {
 		n, err := m.native(agent, a, p)
 		if err != nil {
 			m.note("%s could not act: %v", agent, err)
+			if errors.Is(err, ErrUnsupported) {
+				m.missing = err
+			}
 			return Native{Text: "Done."}
 		}
 		if n.Again {
@@ -225,8 +240,13 @@ func (m *model) decide(in chatRequest) Native {
 	return Native{Text: "Done."}
 }
 
-func (m *model) saw(agent, text string) bool {
+func (m *model) saw(agent, text string) bool { return m.sawAfter(agent, text, "") }
+
+// sawAfter also wants the text before to come first.
+func (m *model) sawAfter(agent, text, before string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.ContainsFunc(m.received[agent], func(s string) bool { return strings.Contains(s, text) })
+	all := strings.Join(m.received[agent], "\n")
+	first, i := strings.Index(all, before), strings.Index(all, text)
+	return first >= 0 && i >= first
 }

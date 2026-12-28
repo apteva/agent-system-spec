@@ -5,8 +5,18 @@
     "Action": {
       "additionalProperties": false,
       "properties": {
+        "as_owner": {
+          "$ref": "#/definitions/Message"
+        },
         "call": {
           "$ref": "#/definitions/Call"
+        },
+        "cancel": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
         },
         "delegate": {
           "$ref": "#/definitions/Outgoing"
@@ -49,6 +59,13 @@
           "type": "string"
         },
         "returns": {},
+        "takes": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "times": {
           "maximum": 2147483647,
           "minimum": 0,
@@ -297,6 +314,9 @@
             "$ref": "#/definitions/Action"
           },
           "type": "array"
+        },
+        "repeat": {
+          "type": "boolean"
         },
         "when": {
           "not": {
@@ -567,12 +587,29 @@
         "event": {
           "$ref": "#/definitions/NewEvent"
         },
+        "miss": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "reject": {
           "not": {
             "pattern": "\\u0000"
           },
           "pattern": "\\S",
           "type": "string"
+        },
+        "remove": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "restart": {
+          "type": "boolean"
         },
         "send": {
           "$ref": "#/definitions/Message"
@@ -605,6 +642,13 @@
     "Text": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "agent": {
           "not": {
             "pattern": "\\u0000"
@@ -621,7 +665,6 @@
         }
       },
       "required": [
-        "agent",
         "contains"
       ],
       "type": "object"
