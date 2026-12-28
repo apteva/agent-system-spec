@@ -175,6 +175,7 @@ func (d *Driver) http(ctx context.Context, method, path string, in, out any, hea
 type state struct {
 	Said []struct{ Agent, Text string }
 	Work []struct{ Agent, Title, Status, Text string }
+	Runs map[string]int
 }
 
 func (d *Driver) state(ctx context.Context) (s state, err error) {
@@ -275,9 +276,76 @@ func (d *Driver) Answer(ctx context.Context, agent, text string) error {
 	return d.Send(ctx, agent, text)
 }
 
-func (d *Driver) Stop(context.Context, string) error    { return conformance.ErrUnsupported }
-func (d *Driver) Start(context.Context, string) error   { return conformance.ErrUnsupported }
-func (d *Driver) Trigger(context.Context, string) error { return conformance.ErrUnsupported }
+func (d *Driver) Stop(context.Context, string) error  { return conformance.ErrUnsupported }
+func (d *Driver) Start(context.Context, string) error { return conformance.ErrUnsupported }
+
+// Trigger runs the job of a schedule now, and returns once the run has started
+// or was skipped.
+func (d *Driver) Trigger(ctx context.Context, name string) error {
+	wait := func() error {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("OpenClaw did not run %s: %w", name, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	}
+	id := ""
+	for id == "" {
+		var list struct {
+			Jobs []struct{ ID, DeclarationKey string }
+		}
+		if err := d.call(ctx, "cron.list", map[string]any{"includeDisabled": true}, &list); err != nil {
+			return err
+		}
+		for _, j := range list.Jobs {
+			if strings.HasPrefix(j.DeclarationKey, "agent-system:"+name+":") {
+				id = j.ID
+			}
+		}
+		if id == "" { // The guard adds the jobs while OpenClaw starts.
+			if err := wait(); err != nil {
+				return err
+			}
+		}
+	}
+	before, err := d.state(ctx)
+	if err != nil {
+		return err
+	}
+	trigger := d.setup.System.Triggers[name]
+	for {
+		var run struct{ Enqueued bool }
+		if err := d.call(ctx, "cron.run", map[string]any{"id": id, "mode": "force"}, &run); err != nil {
+			return err
+		}
+		s, err := d.state(ctx)
+		if err != nil {
+			return err
+		}
+		if run.Enqueued {
+			break
+		}
+		// The job still runs. Skip this time if its work is open. Otherwise
+		// OpenClaw is only finishing the run before.
+		for _, x := range s.Work {
+			if trigger.Title != "" && x.Agent == trigger.Agent && x.Title == trigger.Title && x.Status == "working" {
+				return nil
+			}
+		}
+		if err := wait(); err != nil {
+			return err
+		}
+	}
+	for {
+		if s, err := d.state(ctx); err != nil || s.Runs[id] > before.Runs[id] {
+			return err
+		}
+		if err := wait(); err != nil {
+			return err
+		}
+	}
+}
 func (d *Driver) Event(context.Context, spec.NewEvent) error {
 	return conformance.ErrUnsupported
 }

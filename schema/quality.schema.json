@@ -689,6 +689,11 @@
           ],
           "type": "string"
         },
+        "times": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
         "title": {
           "not": {
             "pattern": "\\u0000"

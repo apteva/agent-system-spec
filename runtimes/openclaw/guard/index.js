@@ -73,33 +73,127 @@ export function wrong(schema, answer) {
   }
 }
 const FAILED = "FAILED:";
+const OWNED = "agent-system:";
+
+/** jobs turns the schedules of the agent system file into OpenClaw jobs. */
+export function jobs(schedules) {
+  return schedules.flatMap((s) =>
+    s.cron.map((expr, i) => ({
+      declarationKey: `${OWNED}${s.name}:${i}`,
+      name: s.title || s.name,
+      description: `Schedule "${s.name}" of the agent system file`,
+      agentId: s.agent,
+      enabled: !s.paused,
+      schedule: { kind: "cron", expr, tz: s.timezone, staggerMs: 0 },
+      // Results of other agents come back to a session that lasts. An isolated
+      // job would never see them.
+      sessionTarget: s.title ? `session:agent-system-${s.name}` : "main",
+      wakeMode: "now",
+      payload: { kind: "agentTurn", message: s.message },
+      delivery: { mode: "announce", channel: "last", bestEffort: true },
+    })),
+  );
+}
+
+/** Work follows what agents do for each other and for schedules, by session. */
+export class Work {
+  items = new Map(); // The latest work of each session.
+  all = [];
+  #children = new Map(); // Session of a helper to the session that waits for it.
+
+  start(session, agent, title, schedule) {
+    const item = { agent, title, status: "working", text: "", schedule };
+    this.items.set(session, item);
+    this.all.push(item);
+    if (this.all.length > 1000) this.all.shift();
+  }
+  spawned(child, parent, now = Date.now()) {
+    if (parent) this.#children.set(child, { parent, ended: 0, now });
+  }
+  ended(child, now = Date.now()) {
+    const c = this.#children.get(child);
+    if (c) c.ended = now;
+  }
+  /** seen notes which results a session has got. They are in its messages. */
+  seen(messages) {
+    for (const m of messages ?? []) {
+      this.#children.delete(m.provenance?.sourceSessionKey);
+      for (const x of m.__openclaw?.subagentCompletions ?? []) this.#children.delete(x.sessionKey);
+    }
+  }
+  /** waits says whether a session still expects a result. One that ended long ago got lost. */
+  waits(session, now = Date.now()) {
+    return [...this.#children.values()].some((c) => c.parent === session && !(c.ended && now - c.ended > LOST_MS));
+  }
+  /** answered takes the last answer of a turn. Scheduled work ends with it, unless a result is still to come. */
+  answered(session, text, ok, schema) {
+    const item = this.items.get(session);
+    if (!item) return false;
+    item.text = text;
+    if (item.schedule && !this.waits(session)) item.status = this.result(item, ok, schema);
+    return true;
+  }
+  result(item, ok, schema) {
+    return !ok || item.text.startsWith(FAILED) || wrong(schema, item.text) ? "failed" : "done";
+  }
+  /** busy says whether the work of an earlier time is still open. */
+  busy(session, now = Date.now()) {
+    const item = this.items.get(session);
+    return item?.status === "working" && (!item.text || this.waits(session, now));
+  }
+}
+const LOST_MS = 10 * 60_000;
 
 export default definePluginEntry({
   id: "agent-system-guard",
   name: "Agent system guard",
-  description: "Enforces the contacts and tool rules of an agent system file.",
+  description: "Enforces the contacts, tool rules and schedules of an agent system file.",
   register(api) {
-    const rules = api.pluginConfig.agents;
+    const { agents: rules, schedules = [] } = api.pluginConfig;
     const said = [];
-    const work = new Map();
+    const runs = {}; // How often each schedule came up, also when it was skipped.
+    const work = new Work();
+    const titled = new Map(schedules.filter((s) => s.title).map((s) => [`agent:${s.agent}:agent-system-${s.name}`, s]));
     api.on("before_tool_call", (event, ctx) => decide(rules, ctx.agentId, event.toolName, event.params));
-    api.on("subagent_spawned", (event) => {
-      work.set(event.childSessionKey, { agent: event.agentId, title: event.label ?? "", status: "working", text: "" });
+    api.on("cron_reconciled", async (_event, ctx) => {
+      const cron = ctx.getCron?.();
+      if (!cron) return;
+      const wanted = jobs(schedules);
+      for (const j of wanted) await cron.add(j);
+      for (const j of await cron.list({ includeDisabled: true }))
+        if (j.declarationKey?.startsWith(OWNED) && !wanted.some((w) => w.declarationKey === j.declarationKey)) await cron.remove(j.id);
+    });
+    api.on(
+      "before_agent_reply",
+      (_event, ctx) => {
+        runs[ctx.jobId] = (runs[ctx.jobId] ?? 0) + 1;
+        const s = titled.get(ctx.sessionKey);
+        if (!s) return undefined;
+        if (work.busy(ctx.sessionKey)) return { handled: true, reason: `The work of an earlier "${s.name}" is still open.` };
+        work.start(ctx.sessionKey, s.agent, s.title, s.name);
+        return undefined;
+      },
+      { eligibleTriggers: ["cron"] },
+    );
+    api.on("subagent_spawned", (event, ctx) => {
+      work.start(event.childSessionKey, event.agentId, event.label ?? "");
+      work.spawned(event.childSessionKey, ctx.requesterSessionKey);
     });
     api.on("before_agent_finalize", (event, ctx) => {
-      const why = work.has(ctx.sessionKey) && wrong(rules[ctx.agentId]?.result, event.lastAssistantMessage ?? "");
+      work.seen(event.messages);
+      const why = work.items.has(ctx.sessionKey) && !work.waits(ctx.sessionKey) && wrong(rules[ctx.agentId]?.result, event.lastAssistantMessage ?? "");
       return why ? { action: "revise", reason: `${why} Answer again with data that fits the schema in your instructions.` } : undefined;
     });
     api.on("agent_end", (event, ctx) => {
       const last = [...event.messages].reverse().find((m) => m.role === "assistant");
       const answer = text(last?.content);
-      const item = work.get(ctx.sessionKey);
-      if (item) item.text = answer;
-      else if (answer) said.push({ agent: ctx.agentId, text: answer });
+      work.seen(event.messages);
+      if (!work.answered(ctx.sessionKey, answer, event.success, rules[ctx.agentId]?.result) && answer) said.push({ agent: ctx.agentId, text: answer });
     });
     api.on("subagent_ended", (event) => {
-      const item = work.get(event.targetSessionKey);
-      if (item) item.status = event.outcome !== "ok" || item.text.startsWith(FAILED) || wrong(rules[item.agent]?.result, item.text) ? "failed" : "done";
+      work.ended(event.targetSessionKey);
+      const item = work.items.get(event.targetSessionKey);
+      if (item) item.status = work.result(item, event.outcome === "ok", rules[item.agent]?.result);
     });
     api.registerHttpRoute({
       path: "/agent-system-guard/state",
@@ -107,7 +201,7 @@ export default definePluginEntry({
       match: "exact",
       handler: async (_req, res) => {
         res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify({ said, work: [...work.values()] }));
+        res.end(JSON.stringify({ said, work: work.all, runs }));
         return true;
       },
     });

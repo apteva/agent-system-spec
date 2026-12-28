@@ -143,6 +143,9 @@ type WorkCheck struct {
 	Title  string         `json:"title,omitempty" yaml:"title,omitempty"`
 	Status string         `json:"status" yaml:"status" enum:"open,working,waiting,done,failed,cancelled"`
 	Data   map[string]any `json:"data,omitempty" yaml:"data,omitempty"`
+	// Times is the exact number of pieces of work with this title, whatever
+	// their status. Zero means at least one.
+	Times int `json:"times,omitempty" yaml:"times,omitempty"`
 }
 
 // Evaluation runs scenarios several times and scores the outcome.

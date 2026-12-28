@@ -107,7 +107,7 @@ A runtime that claims a feature as `exact` MUST follow its rules.
 
 - **CHG-1** The `Quality` file of the running system decides about its successor. A change to the `Quality` file itself always needs the owner.
 
-Not tested yet: MSG-5, MSG-6, MSG-7, WORK-4, OWN-2, TRIG-2, TRIG-3, TRIG-4, BUD-2, CHG-1
+Not tested yet: MSG-5, MSG-6, MSG-7, WORK-4, OWN-2, TRIG-3, TRIG-4, BUD-2, CHG-1
 
 ## 4. Runtime support
 

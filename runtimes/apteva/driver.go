@@ -305,7 +305,11 @@ func (d *Driver) power(ctx context.Context, agent, action string) error {
 	return d.call(ctx, http.MethodPost, fmt.Sprintf("/agents/%d/%s", d.agents[agent], action), nil, nil)
 }
 func (d *Driver) Trigger(ctx context.Context, name string) error {
-	return d.call(ctx, http.MethodPost, d.system+"/schedules", obj{"trigger": name}, nil)
+	err := d.call(ctx, http.MethodPost, d.system+"/schedules", obj{"trigger": name}, nil)
+	if err != nil && strings.Contains(err.Error(), "the work of the time before is still open") {
+		return nil // At its time, Apteva skips it without a word.
+	}
+	return err
 }
 func (d *Driver) Event(context.Context, spec.NewEvent) error { return conformance.ErrUnsupported }
 

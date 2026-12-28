@@ -51,6 +51,7 @@ export interface WorkCheck {
   title?: string
   status: 'open' | 'working' | 'waiting' | 'done' | 'failed' | 'cancelled'
   data?: Record<string, unknown>
+  times?: number
 }
 export interface Check {
   received?: Text

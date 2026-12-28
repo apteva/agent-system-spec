@@ -14,7 +14,8 @@ The Open Agent System Specification is a file format for agents that work togeth
 |---|---|---|---|
 | Messages, work, results | yes | with the bridge | yes |
 | Tools with allow, ask and deny | yes, with a plugin | yes, with a plugin | yes |
-| Schedules and token budgets | no | with the bridge | yes |
+| Schedules | approximate | with the bridge | yes |
+| Token budgets | no | with the bridge | yes |
 | Questions to the owner stay open | no | with the bridge | yes |
 
 None of the adapters supports event triggers, cost budgets, skills or adding agents yet. `agent-system compare` says so before a deployment.

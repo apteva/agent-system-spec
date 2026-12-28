@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	spec "github.com/apteva/agent-system-spec"
 )
@@ -157,7 +158,7 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 		"agents":  obj{"defaults": obj{"skipBootstrap": true, "heartbeat": obj{"every": "0m"}}, "entries": entries},
 		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
 		"mcp":     obj{"servers": servers},
-		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
+		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules, "schedules": schedules(sys)}}}},
 	}
 	if full {
 		delete(config["agents"].(obj), "defaults")
@@ -170,6 +171,61 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 	b, err := json.MarshalIndent(config, "", "  ")
 	out["openclaw.json"] = append(b, '\n')
 	return out, err
+}
+
+// schedules lists the jobs of the OpenClaw scheduler, which the guard adds when
+// OpenClaw starts.
+func schedules(sys spec.System) []any {
+	out := []any{}
+	for _, k := range slices.Sorted(maps.Keys(sys.Triggers)) {
+		t := sys.Triggers[k]
+		if t.Schedule == nil {
+			continue
+		}
+		times, zone := cron(*t.Schedule)
+		out = append(out, obj{"name": k, "agent": t.Agent, "title": t.Title, "message": t.Message, "paused": t.Paused, "cron": times, "timezone": zone})
+	}
+	return out
+}
+
+// cron returns the cron expressions of a schedule and their time zone. L is the
+// last day of a month.
+func cron(s spec.Schedule) ([]string, string) {
+	zone := s.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	hour, minute := 0, 0
+	_, _ = fmt.Sscanf(s.At, "%d:%d", &hour, &minute)
+	at := fmt.Sprintf("%d %d", minute, hour)
+	switch {
+	case s.Every == "hour":
+		// OpenClaw leaves out the hour that comes twice when clocks go back. UTC
+		// has none. Only the minutes of the zone matter here.
+		if place, err := time.LoadLocation(zone); err == nil {
+			_, winter := time.Date(2027, 1, 1, 0, 0, 0, 0, place).Zone()
+			_, summer := time.Date(2027, 7, 1, 0, 0, 0, 0, place).Zone()
+			if (winter-summer)%3600 == 0 {
+				minute, zone = ((minute-winter/60)%60+60)%60, "UTC"
+			}
+		}
+		return []string{fmt.Sprintf("%d * * * *", minute)}, zone
+	case s.Every == "week":
+		var days []string
+		for i, d := range spec.Weekdays {
+			if slices.Contains(s.On, d) {
+				days = append(days, fmt.Sprint((i+1)%7))
+			}
+		}
+		return []string{at + " * * " + strings.Join(days, ",")}, zone
+	case s.Every == "month" && s.Day == 31:
+		return []string{at + " L * *"}, zone
+	case s.Every == "month" && s.Day > 28:
+		return []string{fmt.Sprintf("%s %d 1,3-12 *", at, s.Day), at + " L 2 *"}, zone
+	case s.Every == "month":
+		return []string{fmt.Sprintf("%s %d * *", at, s.Day)}, zone
+	}
+	return []string{at + " * * *"}, zone
 }
 
 // list keeps an empty list visible in JSON.

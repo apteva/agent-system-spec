@@ -2,10 +2,22 @@ apiVersion: agent-system-spec/v1alpha1
 kind: System
 name: Schedules
 agents:
-  lead: {instructions: You write reports.}
+  lead:
+    instructions: You write reports.
+    communication: {delegate: [desk]}
+  desk:
+    instructions: You count things.
+    capabilities: [ledger]
+    permissions: {ledger: {ask: [write_line]}}
+capabilities:
+  ledger: {tools: {write_line: {description: Write one line}}}
 triggers:
   weekly:
     agent: lead
     schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}
     title: Weekly report
     message: Write the report for this week.
+  greeting:
+    agent: desk
+    schedule: {every: day, at: "08:00"}
+    message: The day begins now.

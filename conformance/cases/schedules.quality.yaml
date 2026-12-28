@@ -9,4 +9,56 @@ scenarios:
       - {agent: lead, when: Write the report for this week, do: [{reply: {message: The report is written.}}]}
     expect:
       - received: {agent: lead, contains: Write the report for this week}
-      - work: {agent: lead, title: Weekly report, status: done}
+      - work: {agent: lead, title: Weekly report, status: done, times: 1}
+  plain:
+    description: Without a title, the message arrives like any other.
+    covers: [TRIG-1]
+    steps: [{trigger: greeting}]
+    script:
+      - {agent: desk, when: The day begins now, do: [{send: {to: "@owner", message: The desk is open.}}]}
+    expect:
+      - received: {agent: desk, contains: The day begins now}
+      - answered: {agent: desk, contains: The desk is open}
+  team:
+    description: Scheduled work can be handed on, and its result comes back.
+    covers: [TRIG-1, WORK-1]
+    steps:
+      - trigger: weekly
+      - await: {held: write_line}
+      - approve: write_line
+    tools: {ledger: {write_line: [{returns: {note: line fourteen}}]}}
+    script:
+      - {agent: lead, when: Write the report for this week, do: [{delegate: {to: desk, title: Note the total, message: Put the total in the ledger.}}]}
+      - {agent: desk, when: Put the total in the ledger, do: [{call: {capability: ledger, tool: write_line}}]}
+      - {agent: desk, when: line fourteen, do: [{reply: {to: Put the total in the ledger, message: The total is on record.}}]}
+      - {agent: lead, when: The total is on record, do: [{reply: {to: Write the report for this week, message: The report is complete.}}]}
+    expect:
+      - received: {agent: lead, contains: The total is on record}
+      - work: {agent: lead, title: Weekly report, status: done, times: 1}
+  skipped:
+    description: A time is skipped while the work of the time before is open.
+    covers: [TRIG-2]
+    steps:
+      - trigger: weekly
+      - await: {held: write_line}
+      - trigger: weekly
+      - approve: write_line
+    tools: {ledger: {write_line: [{returns: {note: line fourteen}}]}}
+    script:
+      - {agent: lead, when: Write the report for this week, do: [{delegate: {to: desk, title: Note the total, message: Put the total in the ledger.}}]}
+      - {agent: desk, when: Put the total in the ledger, do: [{call: {capability: ledger, tool: write_line}}]}
+      - {agent: desk, when: line fourteen, do: [{reply: {to: Put the total in the ledger, message: The total is on record.}}]}
+      - {agent: lead, when: The total is on record, do: [{reply: {to: Write the report for this week, message: The report is complete.}}]}
+    expect:
+      - work: {agent: lead, title: Weekly report, status: done, times: 1}
+  again:
+    description: Once the work is done, the next time brings new work.
+    covers: [TRIG-2]
+    steps:
+      - trigger: weekly
+      - await: {work: {agent: lead, title: Weekly report, status: done}}
+      - trigger: weekly
+    script:
+      - {agent: lead, when: Write the report for this week, do: [{reply: {message: The report is written.}}]}
+    expect:
+      - work: {agent: lead, title: Weekly report, status: done, times: 2}

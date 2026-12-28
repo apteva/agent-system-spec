@@ -10,6 +10,7 @@ features:
   tools: {level: exact, note: "MCP servers only."}
   tool_deny: {level: exact}
   tool_ask: {level: exact, note: "OpenClaw refuses a call after 10 minutes without a decision, and at once if no approver is connected."}
+  schedules: {level: approximate, note: "After a restart of OpenClaw, work that is still open does not hold back the next run. A missed run comes about two minutes after the start."}
   models: {level: exact}
   offline_delivery: {level: approximate, note: "OpenClaw cannot stop a single agent. Open work continues after a restart."}
   owner_messages: {level: approximate, note: "A question is a normal answer in the chat. OpenClaw does not keep it open."}

@@ -252,6 +252,12 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 			res.Detail = fmt.Sprintf("expect %d: %s was called %d times instead of %d", i+1, t.Tool, s.count(*t), t.Times)
 			return
 		}
+		if t := x.Work; t != nil && t.Times > 0 {
+			if list, err := d.Work(ctx); err != nil || titled(t, list) != t.Times {
+				res.Detail = fmt.Sprintf("expect %d: %s has %d pieces of work instead of %d", i+1, t.Agent, titled(t, list), t.Times)
+				return
+			}
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -265,6 +271,16 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}
 	res.Status = Passed
 	return
+}
+
+// titled counts the work of the agent with this title.
+func titled(c *spec.WorkCheck, list []Work) (n int) {
+	for _, w := range list {
+		if w.Agent == c.Agent && strings.Contains(w.Title, c.Title) {
+			n++
+		}
+	}
+	return n
 }
 
 func serve(h http.Handler) (string, func(), error) {
@@ -359,6 +375,7 @@ func (r *run) holds(c spec.Check) (bool, string, error) {
 			states = append(states, fmt.Sprintf("%s/%s/%s", w.Agent, w.Title, w.Status))
 			return w.Agent == c.Work.Agent && strings.Contains(w.Title, c.Work.Title) && w.Status == c.Work.Status && includes(w.Data, c.Work.Data)
 		})
+		ok = ok && titled(c.Work, list) >= c.Work.Times
 		return ok, fmt.Sprintf("work of %s is %s (now: %s)", c.Work.Agent, c.Work.Status, strings.Join(states, ", ")), err
 	}
 	return true, "", nil
