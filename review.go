@@ -12,7 +12,7 @@ import (
 // the words of Changes.
 var partOf = map[string]string{
 	"APIVersion": "metadata", "Kind": "metadata", "Name": "metadata", "ID": "metadata", "Version": "metadata", "Description": "metadata", "Authors": "metadata", "License": "metadata",
-	"Parameters": "parameters", "Entry": "agents", "Capabilities": "capabilities", "Templates": "templates", "Skills": "skills", "Triggers": "triggers",
+	"Parameters": "parameters", "Entry": "agents", "Capabilities": "capabilities", "Templates": "templates", "Skills": "skills", "Triggers": "triggers", "People": "people", "Count": "agents", "Groups": "agents",
 	"Budget": "budgets", "Limits": "creation", "Extensions": "extensions", "RequiredExtensions": "extensions",
 	"Instructions": "instructions", "Template": "templates", "Model": "models", "Effort": "models", "Permissions": "permissions", "Communication": "communication",
 	"Result": "agents", "Creation": "creation",

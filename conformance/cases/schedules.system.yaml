@@ -21,3 +21,7 @@ triggers:
     agent: desk
     schedule: {every: day, at: "08:00"}
     message: The day begins now.
+  pulse:
+    agent: desk
+    schedule: {every: 1m}
+    message: One minute has passed.

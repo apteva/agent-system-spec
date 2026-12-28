@@ -1,0 +1,87 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  first:
+    description: An urgent message goes ahead of those that wait, and so does what an agent sends because of it.
+    covers: [MSG-8]
+    steps:
+      - stop: robot
+      - stop: neighbor
+      - trigger: tidy
+      - send: {to: robot, message: Tell the neighbor about the cake.}
+      - trigger: fire
+      - start: robot
+      - await: {received: {agent: robot, contains: There is smoke in the kitchen}}
+      - await: {answered: {agent: robot, contains: The cake is announced}}
+      - start: neighbor
+    script:
+      - {agent: robot, when: Tell the neighbor about the cake, do: [{send: {to: neighbor, message: There is cake.}}, {send: {to: "@owner", message: The cake is announced.}}]}
+      - {agent: robot, when: There is smoke in the kitchen, first: true, do: [{send: {to: neighbor, message: Please bring water.}}]}
+    expect:
+      - received: {agent: robot, contains: Tidy the living room, after: There is smoke in the kitchen}
+      - received: {agent: neighbor, contains: There is cake, after: Please bring water}
+  interrupt:
+    description: A working agent gets an urgent message after its current tool call.
+    covers: [MSG-8]
+    steps:
+      - send: {to: robot, message: Clean the whole house.}
+      - await: {called: {capability: house, tool: vacuum}}
+      - trigger: fire
+    tools: {house: {vacuum: [{takes: 5s}]}}
+    script:
+      - agent: robot
+        when: Clean the whole house
+        do:
+          - call: {capability: house, tool: vacuum, input: {room: hall}}
+          - call: {capability: house, tool: vacuum, input: {room: attic}}
+          - call: {capability: house, tool: vacuum, input: {room: cellar}}
+          - call: {capability: house, tool: park}
+      - {agent: robot, when: There is smoke in the kitchen, first: true, do: [{call: {capability: house, tool: ring}}]}
+    expect:
+      - called: {capability: house, tool: park, times: 1}
+      - called: {capability: house, tool: ring, before: park, times: 1}
+  held:
+    description: An agent that waits for a decision gets an urgent message at once.
+    covers: [MSG-8]
+    steps:
+      - send: {to: robot, message: Let the guest in.}
+      - await: {held: unlock}
+      - trigger: fire
+    script:
+      - {agent: robot, when: Let the guest in, do: [{call: {capability: house, tool: unlock}}]}
+      - {agent: robot, when: There is smoke in the kitchen, first: true, do: [{call: {capability: house, tool: ring}}]}
+    expect:
+      - called: {capability: house, tool: ring, times: 1}
+      - not_called: {capability: house, tool: unlock}
+  expired:
+    description: A message that did not arrive in time is dropped, and its sender is told.
+    covers: [MSG-9]
+    steps:
+      - stop: neighbor
+      - send: {to: robot, message: Ask for sugar.}
+      - await: {work: {agent: neighbor, title: Bring sugar, status: cancelled}}
+      - await: {received: {agent: robot, contains: neighbor}}
+      - start: neighbor
+      - send: {to: neighbor, message: "Are you there?"}
+    script:
+      - {agent: robot, when: Ask for sugar, do: [{delegate: {to: neighbor, title: Bring sugar, message: Two spoons are enough., expires: 3s}}, {reply: {message: I asked for it.}}]}
+      - {agent: neighbor, when: Are you there, do: [{reply: {message: I am here.}}]}
+      - {agent: robot, when: in time, repeat: true, do: [{send: {to: "@owner", message: There is no sugar.}}]}
+    expect:
+      - answered: {agent: neighbor, contains: I am here}
+      - answered: {agent: robot, contains: There is no sugar}
+      - not_received: {agent: neighbor, contains: Two spoons are enough}
+  old-schedule:
+    description: Work of a schedule that expired is cancelled.
+    covers: [MSG-9]
+    steps:
+      - stop: robot
+      - trigger: water
+      - await: {work: {agent: robot, title: Water the plants, status: cancelled}}
+      - start: robot
+      - send: {to: robot, message: "Are you there?"}
+    script:
+      - {agent: robot, when: Are you there, do: [{reply: {message: I am here.}}]}
+    expect:
+      - answered: {agent: robot, contains: I am here}
+      - not_received: {agent: robot, contains: Fill the green can}

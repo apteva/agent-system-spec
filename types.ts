@@ -17,34 +17,50 @@ export interface Binding {
   native?: Record<string, unknown>
   tools?: Record<string, string>
 }
+export interface Account {
+  native: Record<string, unknown>
+}
 export interface Local {
   apiVersion: 'agent-system-spec/v1alpha1'
   kind: 'Local'
   parameters?: Record<string, unknown>
   models?: Record<string, Model>
   capabilities?: Record<string, Binding>
+  people?: Record<string, Account>
+  counts?: Record<string, number>
   accept?: string[]
   extensions?: Record<string, Record<string, unknown>>
 }
 export interface Message {
   to: string
   message: string
+  conversation?: string
 }
 export interface NewEvent {
   capability: string
   name: string
   payload?: Record<string, unknown>
+  agent?: string
 }
 export interface Text {
   agent?: string
   contains: string
   after?: string
+  person?: string
+  conversation?: string
+  times?: number
+}
+export interface Texts {
+  agent: string
+  texts: string[]
 }
 export interface ToolCheck {
   capability: string
   tool: string
   with?: Record<string, unknown>
   contains?: string
+  agent?: string
+  before?: string
   times?: number
 }
 export interface WorkCheck {
@@ -57,8 +73,11 @@ export interface WorkCheck {
 export interface Check {
   received?: Text
   not_received?: Text
+  together?: Texts
+  not_together?: Texts
   answered?: Text
   asked?: Text
+  not_asked?: Text
   called?: ToolCheck
   not_called?: ToolCheck
   held?: string
@@ -77,6 +96,9 @@ export interface Step {
   reject?: string
   answer?: Message
   await?: Check
+  as?: string
+  in?: string
+  refused?: boolean
 }
 export interface Answer {
   when?: Record<string, unknown>
@@ -91,6 +113,8 @@ export interface Outgoing {
   to: string
   message: string
   title?: string
+  urgent?: boolean
+  expires?: string
 }
 export interface Reply {
   to?: string
@@ -103,6 +127,13 @@ export interface Call {
   tool: string
   input?: Record<string, unknown>
 }
+export interface Hire {
+  agent?: string
+  name: string
+  about?: string
+  instructions?: string
+  capabilities?: string[]
+}
 export interface Action {
   send?: Outgoing
   request?: Outgoing
@@ -110,6 +141,8 @@ export interface Action {
   reply?: Reply
   call?: Call
   cancel?: string
+  add?: Hire
+  drop?: string
   as_owner?: Message
 }
 export interface Line {
@@ -117,6 +150,7 @@ export interface Line {
   when: string
   do: Action[]
   repeat?: boolean
+  first?: boolean
 }
 export interface Scenario {
   description?: string
@@ -144,8 +178,8 @@ export interface Evaluation {
 }
 export interface Changes {
   mode: 'manual' | 'approval' | 'automatic'
-  allowed?: ('agents' | 'instructions' | 'models' | 'skills' | 'communication' | 'capabilities' | 'permissions' | 'templates' | 'triggers' | 'budgets' | 'creation' | 'parameters' | 'extensions' | 'metadata')[]
-  protected?: ('agents' | 'instructions' | 'models' | 'skills' | 'communication' | 'capabilities' | 'permissions' | 'templates' | 'triggers' | 'budgets' | 'creation' | 'parameters' | 'extensions' | 'metadata')[]
+  allowed?: ('agents' | 'instructions' | 'models' | 'skills' | 'communication' | 'capabilities' | 'permissions' | 'templates' | 'triggers' | 'budgets' | 'creation' | 'people' | 'parameters' | 'extensions' | 'metadata')[]
+  protected?: ('agents' | 'instructions' | 'models' | 'skills' | 'communication' | 'capabilities' | 'permissions' | 'templates' | 'triggers' | 'budgets' | 'creation' | 'people' | 'parameters' | 'extensions' | 'metadata')[]
   require?: string[]
 }
 export interface Quality {
@@ -183,6 +217,7 @@ export interface Permissions {
   allow?: string[]
   ask?: string[]
   deny?: string[]
+  approver?: string
 }
 export interface Communication {
   send?: string[]
@@ -195,12 +230,13 @@ export interface Budget {
   period: 'day' | 'month'
 }
 export interface Creation {
-  templates?: string[]
+  agents?: string[]
   any_instructions?: boolean
   max: number
 }
 export interface Agent {
   name?: string
+  count?: number
   description?: string
   instructions?: string
   template?: string
@@ -214,6 +250,9 @@ export interface Agent {
   budget?: Budget
   creation?: Creation
   extensions?: Record<string, Record<string, unknown>>
+}
+export interface Role {
+  description?: string
 }
 export interface Tool {
   description?: string
@@ -245,10 +284,10 @@ export interface Skill {
   description?: string
 }
 export interface Schedule {
-  every: 'hour' | 'day' | 'week' | 'month'
+  every: '1m' | '2m' | '3m' | '4m' | '5m' | '6m' | '10m' | '12m' | '15m' | '20m' | '30m' | 'hour' | 'day' | 'week' | 'month'
   on?: ('monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday')[]
   day?: number
-  at: string
+  at?: string
   timezone?: string
 }
 export interface EventTrigger {
@@ -262,6 +301,9 @@ export interface Trigger {
   event?: EventTrigger
   message?: string
   title?: string
+  conversation?: string
+  urgent?: boolean
+  expires?: string
   paused?: boolean
 }
 export interface Limits {
@@ -279,6 +321,7 @@ export interface System {
   license?: string
   parameters?: Record<string, Parameter>
   agents: Record<string, Agent>
+  people?: Record<string, Role>
   entry?: string
   capabilities?: Record<string, Capability>
   templates?: Record<string, Template>

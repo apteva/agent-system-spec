@@ -71,3 +71,28 @@ scenarios:
       - {agent: lead, when: Write the report, do: [{reply: {message: The late report is ready.}}]}
     expect:
       - work: {agent: lead, title: Weekly report, status: done, times: 1}
+  minutes:
+    description: A schedule in minutes comes by itself.
+    covers: [TRIG-1]
+    within: 4m
+    steps: [{send: {to: desk, message: Wait for the clock.}}]
+    script:
+      - {agent: desk, when: One minute has passed, do: [{send: {to: "@owner", message: The clock works.}}]}
+    expect:
+      - answered: {agent: desk, contains: The clock works}
+  waiting:
+    description: A time is skipped while the message of the time before still waits.
+    covers: [TRIG-2]
+    steps:
+      - stop: desk
+      - trigger: greeting
+      - trigger: greeting
+      - trigger: greeting
+      - start: desk
+      - await: {received: {agent: desk, contains: The day begins now}}
+      - send: {to: desk, message: "Are you there?"}
+    script:
+      - {agent: desk, when: Are you there, do: [{reply: {message: I am here.}}]}
+    expect:
+      - answered: {agent: desk, contains: I am here}
+      - received: {agent: desk, contains: The day begins now, times: 1}

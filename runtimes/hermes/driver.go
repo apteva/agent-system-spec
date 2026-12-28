@@ -46,7 +46,7 @@ func (d *Driver) Restart(ctx context.Context, off func() error) error {
 }
 func (d *Driver) Remove(ctx context.Context, agent string) error {
 	return d.Restart(ctx, func() error {
-		d.setup.System = conformance.Without(d.setup.System, agent)
+		d.setup.System = d.setup.System.Without(agent)
 		return nil
 	})
 }
@@ -57,15 +57,24 @@ func (d *Driver) Close() error {
 	return d.h.Close()
 }
 
-func (d *Driver) Send(_ context.Context, agent, text string) error { return d.h.Message(agent, text) }
-func (d *Driver) Answer(_ context.Context, agent, text string) error {
-	return d.h.Reply(agent, text)
+func (d *Driver) Send(_ context.Context, m spec.Message) error {
+	return d.h.Message(m.To, m.Conversation, m.Message)
+}
+func (d *Driver) Answer(_ context.Context, as string, m spec.Message) error {
+	for _, x := range d.h.Said() {
+		if x.Agent == m.To && x.Conversation == m.Conversation && x.Open {
+			return d.h.Reply(as, x.ID, m.Message)
+		}
+	}
+	return fmt.Errorf("%s has no open question", m.To)
 }
 func (d *Driver) Stop(_ context.Context, agent string) error   { return d.h.SetStopped(agent, true) }
 func (d *Driver) Start(_ context.Context, agent string) error  { return d.h.SetStopped(agent, false) }
 func (d *Driver) Trigger(_ context.Context, name string) error { return d.h.Trigger(name) }
 func (d *Driver) Event(_ context.Context, e spec.NewEvent) error {
-	return d.h.Event(e.Capability, e.Name, e.Payload)
+	// An event that lacks its conversation is refused. The owner is told.
+	_ = d.h.Event(e)
+	return nil
 }
 
 func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
@@ -73,24 +82,18 @@ func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 	var out []conformance.Held
 	for _, x := range list {
 		d.held[x.ID] = x
-		for capability, c := range d.setup.System.Capabilities {
-			for name := range c.Tools {
-				if strings.Contains(x.Request, capability+"."+name+" ") {
-					out = append(out, conformance.Held{ID: x.ID, Agent: x.Agent, Tool: name})
-				}
-			}
-		}
+		out = append(out, conformance.Held{ID: x.ID, Agent: x.Agent, Tool: x.Tool, Conversation: x.Conversation})
 	}
 	return out, err
 }
-func (d *Driver) Decide(ctx context.Context, h conformance.Held, allow bool) error {
-	return d.h.Decide(ctx, d.held[h.ID], allow)
+func (d *Driver) Decide(ctx context.Context, as string, h conformance.Held, allow bool) error {
+	return d.h.Decide(ctx, as, d.held[h.ID], allow)
 }
 
 func (d *Driver) Seen(context.Context) ([]conformance.Said, error) {
 	var out []conformance.Said
 	for _, x := range d.h.Said() {
-		out = append(out, conformance.Said{Agent: x.Agent, Text: x.Text, Question: x.Question})
+		out = append(out, conformance.Said{Agent: x.Agent, Text: x.Text, Person: x.To, Conversation: x.Conversation, Question: x.Question})
 	}
 	return out, nil
 }
@@ -100,6 +103,20 @@ func (d *Driver) Work(context.Context) ([]conformance.Work, error) {
 		out = append(out, conformance.Work{Agent: x.To, Title: x.Title, Status: x.Status, Data: x.Result})
 	}
 	return out, nil
+}
+
+func outgoing(x spec.Outgoing) map[string]any {
+	args := map[string]any{"to": x.To, "message": x.Message}
+	if x.Title != "" {
+		args["title"] = x.Title
+	}
+	if x.Urgent {
+		args["urgent"] = true
+	}
+	if x.Expires != "" {
+		args["expires"] = x.Expires
+	}
+	return args
 }
 
 var waiting = regexp.MustCompile(`with the tool .reply. and message_id (m\d+)`)
@@ -124,11 +141,24 @@ func (d *Driver) Native(_ string, a spec.Action, p conformance.Prompt) (conforma
 		}
 		return conformance.Native{Text: a.Reply.Message}, nil
 	case a.Send != nil:
-		return use("send_message", map[string]any{"to": a.Send.To, "message": a.Send.Message})
+		return use("send_message", outgoing(*a.Send))
 	case a.Request != nil:
-		return use("ask", map[string]any{"to": a.Request.To, "message": a.Request.Message})
+		return use("ask", outgoing(*a.Request))
 	case a.Delegate != nil:
-		return use("hand_over", map[string]any{"to": a.Delegate.To, "title": a.Delegate.Title, "message": a.Delegate.Message})
+		return use("hand_over", outgoing(*a.Delegate))
+	case a.Add != nil:
+		args := map[string]any{"name": a.Add.Name}
+		for k, v := range map[string]string{"kind": a.Add.Agent, "about": a.Add.About, "instructions": a.Add.Instructions} {
+			if v != "" {
+				args[k] = v
+			}
+		}
+		if len(a.Add.Capabilities) > 0 {
+			args["capabilities"] = a.Add.Capabilities
+		}
+		return use("add_agent", args)
+	case a.Drop != "":
+		return use("remove_agent", map[string]any{"name": a.Drop})
 	case a.Cancel != "":
 		for _, m := range d.h.Work() {
 			if m.Title == a.Cancel {
@@ -158,4 +188,8 @@ func (d *Driver) Native(_ string, a spec.Action, p conformance.Prompt) (conforma
 	return conformance.Native{}, fmt.Errorf("unknown action %s", b)
 }
 
-var _ bridge.Host = (*Hermes)(nil)
+var _ interface {
+	bridge.Host
+	bridge.Interrupter
+	bridge.Grower
+} = (*Hermes)(nil)

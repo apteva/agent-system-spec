@@ -5,6 +5,9 @@
     "Action": {
       "additionalProperties": false,
       "properties": {
+        "add": {
+          "$ref": "#/definitions/Hire"
+        },
         "as_owner": {
           "$ref": "#/definitions/Message"
         },
@@ -20,6 +23,13 @@
         },
         "delegate": {
           "$ref": "#/definitions/Outgoing"
+        },
+        "drop": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
         },
         "reply": {
           "$ref": "#/definitions/Reply"
@@ -122,6 +132,7 @@
               "triggers",
               "budgets",
               "creation",
+              "people",
               "parameters",
               "extensions",
               "metadata"
@@ -153,6 +164,7 @@
               "triggers",
               "budgets",
               "creation",
+              "people",
               "parameters",
               "extensions",
               "metadata"
@@ -198,14 +210,23 @@
           "pattern": "\\S",
           "type": "string"
         },
+        "not_asked": {
+          "$ref": "#/definitions/Text"
+        },
         "not_called": {
           "$ref": "#/definitions/ToolCheck"
         },
         "not_received": {
           "$ref": "#/definitions/Text"
         },
+        "not_together": {
+          "$ref": "#/definitions/Texts"
+        },
         "received": {
           "$ref": "#/definitions/Text"
+        },
+        "together": {
+          "$ref": "#/definitions/Texts"
         },
         "work": {
           "$ref": "#/definitions/WorkCheck"
@@ -273,6 +294,51 @@
       ],
       "type": "object"
     },
+    "Hire": {
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "instructions": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Judge": {
       "additionalProperties": false,
       "properties": {
@@ -315,6 +381,9 @@
           },
           "type": "array"
         },
+        "first": {
+          "type": "boolean"
+        },
         "repeat": {
           "type": "boolean"
         },
@@ -336,6 +405,10 @@
     "Message": {
       "additionalProperties": false,
       "properties": {
+        "conversation": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}=\\S(.{0,198}\\S)?$",
+          "type": "string"
+        },
         "message": {
           "not": {
             "pattern": "\\u0000"
@@ -360,6 +433,13 @@
     "NewEvent": {
       "additionalProperties": false,
       "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "capability": {
           "not": {
             "pattern": "\\u0000"
@@ -387,6 +467,10 @@
     "Outgoing": {
       "additionalProperties": false,
       "properties": {
+        "expires": {
+          "pattern": "^[1-9][0-9]{0,5}[smhd]$",
+          "type": "string"
+        },
         "message": {
           "not": {
             "pattern": "\\u0000"
@@ -407,6 +491,9 @@
           },
           "pattern": "\\S",
           "type": "string"
+        },
+        "urgent": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -581,11 +668,19 @@
           "pattern": "\\S",
           "type": "string"
         },
+        "as": {
+          "pattern": "^@[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
         "await": {
           "$ref": "#/definitions/Check"
         },
         "event": {
           "$ref": "#/definitions/NewEvent"
+        },
+        "in": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}=\\S(.{0,198}\\S)?$",
+          "type": "string"
         },
         "miss": {
           "not": {
@@ -593,6 +688,9 @@
           },
           "pattern": "\\S",
           "type": "string"
+        },
+        "refused": {
+          "type": "boolean"
         },
         "reject": {
           "not": {
@@ -662,6 +760,19 @@
           },
           "pattern": "\\S",
           "type": "string"
+        },
+        "conversation": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}=\\S(.{0,198}\\S)?$",
+          "type": "string"
+        },
+        "person": {
+          "pattern": "^@[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "times": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -669,9 +780,51 @@
       ],
       "type": "object"
     },
+    "Texts": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "texts": {
+          "items": {
+            "not": {
+              "pattern": "\\u0000"
+            },
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "agent",
+        "texts"
+      ],
+      "type": "object"
+    },
     "ToolCheck": {
       "additionalProperties": false,
       "properties": {
+        "agent": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "before": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "capability": {
           "not": {
             "pattern": "\\u0000"

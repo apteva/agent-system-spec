@@ -22,6 +22,11 @@
         "communication": {
           "$ref": "#/definitions/Communication"
         },
+        "count": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
         "creation": {
           "$ref": "#/definitions/Creation"
         },
@@ -233,15 +238,7 @@
     "Creation": {
       "additionalProperties": false,
       "properties": {
-        "any_instructions": {
-          "type": "boolean"
-        },
-        "max": {
-          "maximum": 2147483647,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "templates": {
+        "agents": {
           "items": {
             "not": {
               "pattern": "\\u0000"
@@ -251,6 +248,14 @@
           },
           "type": "array",
           "uniqueItems": true
+        },
+        "any_instructions": {
+          "type": "boolean"
+        },
+        "max": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -367,6 +372,10 @@
           "type": "array",
           "uniqueItems": true
         },
+        "approver": {
+          "pattern": "^@[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
         "ask": {
           "items": {
             "not": {
@@ -401,6 +410,20 @@
       "required": [],
       "type": "object"
     },
+    "Role": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Schedule": {
       "additionalProperties": false,
       "properties": {
@@ -418,6 +441,17 @@
         },
         "every": {
           "enum": [
+            "1m",
+            "2m",
+            "3m",
+            "4m",
+            "5m",
+            "6m",
+            "10m",
+            "12m",
+            "15m",
+            "20m",
+            "30m",
             "hour",
             "day",
             "week",
@@ -450,8 +484,7 @@
         }
       },
       "required": [
-        "every",
-        "at"
+        "every"
       ],
       "type": "object"
     },
@@ -567,6 +600,15 @@
         "parameters": {
           "additionalProperties": {
             "$ref": "#/definitions/Parameter"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "type": "object"
+        },
+        "people": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Role"
           },
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9_-]{0,63}$"
@@ -715,8 +757,16 @@
           "pattern": "\\S",
           "type": "string"
         },
+        "conversation": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
         "event": {
           "$ref": "#/definitions/EventTrigger"
+        },
+        "expires": {
+          "pattern": "^[1-9][0-9]{0,5}[smhd]$",
+          "type": "string"
         },
         "message": {
           "not": {
@@ -737,6 +787,9 @@
           },
           "pattern": "\\S",
           "type": "string"
+        },
+        "urgent": {
+          "type": "boolean"
         }
       },
       "required": [

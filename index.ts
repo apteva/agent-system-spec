@@ -71,18 +71,30 @@ function schema(s: Record<string, unknown> | undefined, object: boolean) {
   }
 }
 
+const mostAgents = 1000
+
+/** The addresses of a system: agents, groups, single agents of a group and people. */
+export function knows(sys: System, address: string): boolean {
+  if (address.startsWith('@')) return address === owner || Object.hasOwn(sys.people ?? {}, address.slice(1))
+  if (Object.hasOwn(sys.agents, address)) return true
+  const [, group, n] = /^(.+)-([1-9][0-9]*)$/.exec(address) ?? []
+  return group !== undefined && Object.hasOwn(sys.agents, group) && Number(n) <= (sys.agents[group].count ?? 0)
+}
+const isGroup = (sys: System, k: string) => Object.hasOwn(sys.agents, k) && sys.agents[k].count !== undefined
+
 export function parseSystem(source: string): System {
   const sys = read(source, isSystem)
-  const agent = (k: string) => need(sys.agents, k, 'agent')
+  const agent = (k: string) => fail(k.startsWith('@') || !knows(sys, k), 'unknown agent ' + k)
   const text = (...list: (string | undefined)[]) => {
     for (const s of list) for (const m of (s ?? '').matchAll(placeholder)) if (!m[0].startsWith('\\')) need(sys.parameters, m[1], 'parameter')
   }
   const budget = (b: System['budget']) => fail(b && !b.cost_usd && !b.tokens, 'a budget needs cost_usd or tokens')
   const skills = (list?: string[]) => list?.forEach(k => need(sys.skills, k, 'skill'))
-  const count = Object.keys(sys.agents).length
-  fail(!count, 'a system needs at least one agent')
+  const count = Object.values(sys.agents).reduce((n, a) => n + (a.count ?? 1), 0)
+  fail(!Object.keys(sys.agents).length, 'a system needs at least one agent')
+  fail(Object.hasOwn(sys.people ?? {}, 'owner'), 'the owner is always there and needs no entry')
   fail(sys.limits?.agents && count > sys.limits.agents, 'limits.agents: the system already has more agents')
-  if (sys.entry) agent(sys.entry)
+  if (sys.entry) { need(sys.agents, sys.entry, 'agent'); fail(isGroup(sys, sys.entry), 'entry must be one single agent') }
   budget(sys.budget)
   sys.required_extensions?.forEach(k => fail(!/^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$/.test(k), 'invalid extension name'))
   for (const [k, p] of Object.entries(sys.parameters ?? {})) {
@@ -97,7 +109,9 @@ export function parseSystem(source: string): System {
     fail(web ? /^https:\/\/$|[@ ]/.test(x.source) : /^\/|[\\:]/.test(x.source) || x.source.split('/').includes('..'), 'use a path inside the folder or an https address')
   }
   for (const p of Object.values(sys.templates ?? {})) { skills(p.skills); schema(p.result, true); text(p.instructions) }
-  for (const a of Object.values(sys.agents)) {
+  for (const [name, a] of Object.entries(sys.agents)) {
+    fail(isGroup(sys, /^(.+)-[1-9][0-9]*$/.exec(name)?.[1] ?? ''), `the name ${name} belongs to a group`)
+    fail((a.count ?? 0) > mostAgents, 'count: too many agents')
     if (a.template) need(sys.templates, a.template, 'template')
     else fail(!a.instructions, 'an agent needs instructions or a template')
     a.capabilities?.forEach(k => need(sys.capabilities, k, 'capability'))
@@ -106,11 +120,13 @@ export function parseSystem(source: string): System {
       const names = [...p.allow ?? [], ...p.ask ?? [], ...p.deny ?? []]
       names.forEach(n => need(sys.capabilities?.[k].tools, n, 'tool'))
       fail(new Set(names).size !== names.length, 'a tool has two rules')
+      fail(p.approver && !knows(sys, p.approver), 'unknown person ' + p.approver)
     }
-    Object.values(a.communication ?? {}).flat().forEach(agent)
+    Object.values(a.communication ?? {}).flat().forEach(k => fail(k === owner || !knows(sys, k), 'unknown address ' + k))
+    fail(a.communication?.delegate?.some(k => k.startsWith('@')), 'ask people instead of delegating to them')
     if (a.creation) {
-      fail(a.creation.max < 1 || (!a.creation.templates?.length && !a.creation.any_instructions), 'creation needs max and templates or any_instructions')
-      a.creation.templates?.forEach(k => need(sys.templates, k, 'template'))
+      fail(a.creation.max < 1 || (!a.creation.agents?.length && !a.creation.any_instructions), 'creation needs max and agents or any_instructions')
+      a.creation.agents?.forEach(k => fail(!isGroup(sys, k), k + ' is no agent with a count'))
     }
     skills(a.skills); budget(a.budget); schema(a.result, true); text(a.instructions, a.description)
   }
@@ -123,12 +139,20 @@ export function parseSystem(source: string): System {
     if (x.event) {
       need(sys.capabilities, x.event.capability, 'capability')
       fail(!x.event.names.length, 'name at least one event')
-      x.event.names.forEach(n => need(sys.capabilities?.[x.event!.capability].events, n, 'event'))
+      x.event.names.forEach(n => {
+        const events = sys.capabilities?.[x.event!.capability].events
+        need(events, n, 'event')
+        if (!x.conversation) return
+        const fields = events![n].payload?.properties as Record<string, { type?: string }> | undefined
+        fail(!fields || !Object.hasOwn(fields, x.conversation) || !['string', 'integer'].includes(fields[x.conversation].type ?? ''), `the event ${n} has no field ${x.conversation} for the conversation`)
+      })
       continue
     }
     const s = x.schedule!
     fail(!x.message, 'a schedule needs a message')
-    fail(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.at), 'set at to a time such as 09:00')
+    fail(x.conversation, 'only an event has a conversation')
+    if (/^\d+m$/.test(s.every)) fail(s.at || s.timezone, 'a schedule in minutes has no at and no timezone')
+    else fail(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.at ?? ''), 'set at to a time such as 09:00')
     if (s.timezone) try {
       if (s.timezone === 'Local') throw 0
       new Intl.DateTimeFormat('en', { timeZone: s.timezone })
@@ -157,7 +181,9 @@ export function resolveAgent(sys: System, key: string): Agent {
 export function mayContact(sys: System, from: string, action: 'send' | 'request' | 'delegate', to: string): boolean {
   if (from === to || !Object.hasOwn(sys.agents, from)) return false
   if (to === owner) return action !== 'delegate'
-  return Object.hasOwn(sys.agents, to) && !!sys.agents[from].communication?.[action]?.includes(to)
+  if (to.startsWith('@') && action === 'delegate') return false
+  const group = /^(.+)-[1-9][0-9]*$/.exec(to)?.[1] ?? ''
+  return knows(sys, to) && !!sys.agents[from].communication?.[action]?.some(k => k === to || (k === group && isGroup(sys, k)))
 }
 
 export function parseLocal(source: string): Local {
@@ -171,7 +197,8 @@ export function parseLocal(source: string): Local {
 }
 
 export const features = ['send', 'request', 'delegate', 'contact_rules', 'offline_delivery', 'owner_messages', 'loop_limit', 'tools', 'tool_deny', 'tool_ask',
-  'work_status', 'results', 'schedules', 'events', 'budget_tokens', 'budget_cost', 'models', 'effort', 'skills', 'creation']
+  'work_status', 'results', 'schedules', 'events', 'budget_tokens', 'budget_cost', 'models', 'effort', 'skills',
+  'conversations', 'urgent', 'expires', 'people', 'count', 'creation']
 const feature = (k: string) => fail(!features.includes(k), 'unknown feature ' + k)
 
 export function parseRuntime(source: string): Runtime {
@@ -196,33 +223,43 @@ export function parseQuality(sys: System, source: string): Quality {
 }
 
 function scenario(sys: System, s: Scenario) {
-  const agent = (k: string) => need(sys.agents, k, 'agent')
+  const added = new Set(s.script?.flatMap(l => l.do.flatMap(a => a.add ? [a.add.name] : [])))
+  const agent = (k: string) => fail(!added.has(k) && (k.startsWith('@') || !knows(sys, k)), 'unknown agent ' + k)
+  const single = (k: string) => { fail(isGroup(sys, k), `${k} is a group. Name one of its agents, such as ${k}-1`); agent(k) }
   const tool = (c: string, k: string) => { need(sys.capabilities, c, 'capability'); need(sys.capabilities![c].tools, k, 'tool') }
   const anyTool = (k: string) => fail(!Object.values(sys.capabilities ?? {}).some(c => c.tools && Object.hasOwn(c.tools, k)), 'unknown tool ' + k)
   const one = (x: object, what: string) => fail(Object.keys(x).length !== 1, `${what} has exactly one field`)
   const check = (c: Check) => {
     one(c, 'a check')
-    for (const x of [c.received, c.not_received, c.answered, c.asked]) {
-      fail(x?.after && x !== c.received, 'after belongs to received')
-      if (x && (x.agent || x !== c.asked)) agent(x.agent ?? '')
+    for (const x of [c.received, c.not_received, c.answered, c.asked, c.not_asked]) {
+      const spoken = x === c.asked || x === c.answered || x === c.not_asked
+      fail((x?.after || x?.times) && x !== c.received, 'after and times belong to received')
+      fail(x && !spoken && (x.person || x.conversation), 'person and conversation belong to asked and answered')
+      fail(x?.person && !knows(sys, x.person), 'unknown person ' + x?.person)
+      if (x && (x.agent || !spoken)) agent(x.agent ?? '')
     }
+    for (const x of [c.together, c.not_together]) if (x) { fail(x.texts.length < 2, 'name at least two texts'); agent(x.agent) }
     if (c.work) agent(c.work.agent)
-    for (const x of [c.called, c.not_called]) if (x) tool(x.capability, x.tool)
+    for (const x of [c.called, c.not_called]) if (x) { tool(x.capability, x.tool); if (x.before) tool(x.capability, x.before) }
     if (c.held) anyTool(c.held)
   }
   fail(!s.steps.length || !s.expect.length, 'needs steps and expect')
   fail(s.within && !/^(\d+(ms|s|m|h))+$/.test(s.within), 'within must be a time such as 90s')
   for (const x of s.steps) {
-    one(x, 'a step')
-    if (x.send) agent(x.send.to)
-    if (x.answer) agent(x.answer.to)
-    if (x.stop ?? x.start) agent((x.stop ?? x.start)!)
+    const { as, refused, in: place, ...field } = x
+    fail(place && !x.approve && !x.reject, 'in belongs to approve and reject')
+    one(field, 'a step')
+    fail((as || refused) && !x.answer && !x.approve && !x.reject, 'as and refused belong to answer, approve and reject')
+    fail(as && !knows(sys, as), 'unknown person ' + as)
+    if (x.send) single(x.send.to)
+    if (x.answer) single(x.answer.to)
+    if (x.stop ?? x.start) single((x.stop ?? x.start)!)
     if (x.approve ?? x.reject) anyTool((x.approve ?? x.reject)!)
-    if (x.remove) agent(x.remove)
+    if (x.remove) single(x.remove)
     if (x.trigger) need(sys.triggers, x.trigger, 'trigger')
     if (x.miss) { need(sys.triggers, x.miss, 'schedule'); fail(!sys.triggers![x.miss].schedule, x.miss + ' has no schedule') }
     if (x.event) { need(sys.capabilities, x.event.capability, 'capability'); need(sys.capabilities![x.event.capability].events, x.event.name, 'event') }
-    if (x.await) { check(x.await); fail(x.await.not_called || x.await.not_received, 'await something that happens') }
+    if (x.await) { check(x.await); fail(x.await.not_called || x.await.not_received || x.await.not_together || x.await.not_asked, 'await something that happens') }
   }
   for (const [c, tools] of Object.entries(s.tools ?? {})) for (const [k, answers] of Object.entries(tools)) {
     tool(c, k)
@@ -243,7 +280,7 @@ function scenario(sys: System, s: Scenario) {
       if (a.call) tool(a.call.capability, a.call.tool)
       if (a.as_owner) agent(a.as_owner.to)
       const x = a.send ?? a.request ?? a.delegate
-      if (x && x.to !== owner) agent(x.to)
+      fail(x && !added.has(x.to) && !knows(sys, x.to), 'unknown address ' + x?.to)
     }
   }
   s.expect.forEach(check)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,20 +32,22 @@ type toolCall struct {
 	Capability, Tool string
 	Input            map[string]any
 	Failed           bool
+	Member           string // From the address, for a connection of one agent.
 }
 
 func (s *tools) call(capability, name string, input map[string]any) (any, string) {
-	out, failed, takes := s.answer(capability, name, input)
+	capability, own, _ := strings.Cut(capability, "/")
+	out, failed, takes := s.answer(capability, own, name, input)
 	time.Sleep(takes)
 	return out, failed
 }
 
-func (s *tools) answer(capability, name string, input map[string]any) (out any, failed string, takes time.Duration) {
+func (s *tools) answer(capability, own, name string, input map[string]any) (out any, failed string, takes time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ok := map[string]any{"ok": true}
 	tool := strings.TrimSuffix(name, Suffix)
-	s.calls = append(s.calls, toolCall{Capability: capability, Tool: tool, Input: input})
+	s.calls = append(s.calls, toolCall{Capability: capability, Tool: tool, Input: input, Member: own})
 	now := len(s.calls) - 1
 	for i, a := range s.answers[capability][tool] {
 		k := fmt.Sprint(capability, "/", tool, "/", i)
@@ -93,6 +96,7 @@ func includes(have, want map[string]any) bool {
 func (s *tools) list(capability string) []any {
 	open := map[string]any{"type": "object", "properties": map[string]any{}}
 	out := []any{map[string]any{"name": Unlisted, "description": "Not part of the agent system file.", "inputSchema": open}}
+	capability, _, _ = strings.Cut(capability, "/")
 	for name, x := range s.system.Capabilities[capability].Tools {
 		in := any(open)
 		if x.Input != nil {
@@ -165,8 +169,14 @@ func (s *tools) count(c spec.ToolCheck) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
-	for _, x := range s.calls {
+	for i, x := range s.calls {
 		input, _ := json.Marshal(x.Input)
+		if c.Agent != "" && spec.Member(s.system.GroupOf(c.Agent), c.Agent) != x.Member {
+			continue
+		}
+		if c.Before != "" && slices.ContainsFunc(s.calls[:i], func(y toolCall) bool { return y.Capability == c.Capability && y.Tool == c.Before }) {
+			continue
+		}
 		if x.Capability == c.Capability && x.Tool == c.Tool && includes(x.Input, c.With) && strings.Contains(unescape(string(input)), c.Contains) {
 			n++
 		}

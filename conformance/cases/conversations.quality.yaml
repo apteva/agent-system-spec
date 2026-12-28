@@ -1,0 +1,117 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  apart:
+    description: An agent never sees one customer in the conversation of another, and remembers each of them.
+    covers: [CONV-1]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: My name is Ann.}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "43", text: My name is Bob.}}
+      - await: {called: {capability: inbox, tool: answer_customer, with: {text: Hello Ann}}}
+      - await: {called: {capability: inbox, tool: answer_customer, with: {text: Hello Bob}}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: "What is my name?"}}
+    script:
+      - {agent: support, when: My name is Ann, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Hello Ann}}}]}
+      - {agent: support, when: My name is Bob, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Hello Bob}}}]}
+      - {agent: support, when: What is my name, do: [{call: {capability: inbox, tool: answer_customer, input: {text: You are Ann}}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: You are Ann}, times: 1}
+      - together: {agent: support, texts: [My name is Ann, What is my name]}
+      - not_together: {agent: support, texts: [My name is Ann, My name is Bob]}
+      - not_together: {agent: support, texts: [What is my name, My name is Bob]}
+  same:
+    description: The same name and value is the same conversation, wherever it comes from. Another name is another one.
+    covers: [CONV-3]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: "Where is my parcel?"}}
+      - await: {received: {agent: support, contains: Where is my parcel}}
+      - event: {capability: shop, name: order.changed, payload: {customer: 42, order: 7, state: lost}}
+      - event: {capability: shop, name: order.changed, payload: {customer: 7, order: 42, state: late}}
+    expect:
+      - received: {agent: support, contains: An order is late}
+      - together: {agent: support, texts: [Where is my parcel, The order of a customer was lost]}
+      - not_together: {agent: support, texts: [Where is my parcel, An order is late]}
+  unknown:
+    description: An event that does not say where it belongs is not used, and the owner hears of it.
+    covers: [CONV-3]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {text: I forgot who I am.}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: Good morning.}}
+    expect:
+      - received: {agent: support, contains: Good morning}
+      - answered: {contains: customer, person: "@owner"}
+      - not_received: {agent: support, contains: I forgot who I am}
+  team:
+    description: Work and its result stay in the conversation, also in the next agent.
+    covers: [CONV-2]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: My press is stuck.}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "43", text: My saw is blunt.}}
+    script:
+      - {agent: support, when: My press is stuck, do: [{delegate: {to: expert, title: Press, message: "How do you free a press?"}}]}
+      - {agent: support, when: My saw is blunt, do: [{delegate: {to: expert, title: Saw, message: "How do you sharpen a saw?"}}]}
+      - {agent: expert, when: How do you free a press, do: [{reply: {message: Turn the wheel back.}}]}
+      - {agent: expert, when: How do you sharpen a saw, do: [{reply: {message: Use the fine file.}}]}
+      - {agent: support, when: Turn the wheel back, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Wheel}}}]}
+      - {agent: support, when: Use the fine file, do: [{call: {capability: inbox, tool: answer_customer, input: {text: File}}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: Wheel}, times: 1}
+      - called: {capability: inbox, tool: answer_customer, with: {text: File}, times: 1}
+      - together: {agent: support, texts: [My press is stuck, Turn the wheel back]}
+      - not_together: {agent: expert, texts: [How do you free a press, How do you sharpen a saw]}
+      - not_together: {agent: support, texts: [Turn the wheel back, Use the fine file]}
+      - not_together: {agent: support, texts: [My press is stuck, Use the fine file]}
+  chat:
+    description: Somebody who writes in a conversation gets the answer there.
+    covers: [CONV-1, CONV-2]
+    steps:
+      - send: {to: support, conversation: customer=42, message: "Do you sell ladders?"}
+      - send: {to: support, conversation: customer=43, message: "Do you sell ropes?"}
+      - send: {to: support, message: "How is the shop today?"}
+    script:
+      - {agent: support, when: Do you sell ladders, do: [{reply: {message: Ladders are on shelf two.}}]}
+      - {agent: support, when: Do you sell ropes, do: [{reply: {message: Ropes are on shelf nine.}}]}
+      - {agent: support, when: How is the shop today, do: [{reply: {message: The shop is busy.}}]}
+    expect:
+      - answered: {agent: support, contains: Ladders are on shelf two, conversation: customer=42}
+      - answered: {agent: support, contains: Ropes are on shelf nine, conversation: customer=43}
+      - answered: {agent: support, contains: The shop is busy}
+      - not_together: {agent: support, texts: [Do you sell ladders, Do you sell ropes, How is the shop today]}
+  question:
+    description: The answer of a person returns to the conversation of the question.
+    covers: [CONV-2]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: I want a discount for boots.}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "43", text: I want a discount for gloves.}}
+      - await: {asked: {agent: support, contains: How much off for boots, conversation: customer=42}}
+      - await: {asked: {agent: support, contains: How much off for gloves, conversation: customer=43}}
+      - answer: {to: support, conversation: customer=43, message: Nine percent.}
+    script:
+      - {agent: support, when: discount for boots, do: [{request: {to: "@owner", message: "How much off for boots?"}}]}
+      - {agent: support, when: discount for gloves, do: [{request: {to: "@owner", message: "How much off for gloves?"}}]}
+      - {agent: support, when: Nine percent, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Nine}}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: Nine}, times: 1}
+      - together: {agent: support, texts: [discount for gloves, Nine percent]}
+      - not_together: {agent: support, texts: [discount for boots, Nine percent]}
+  approval:
+    description: An approval counts only in its conversation, and one that waits does not hold up another conversation.
+    covers: [CONV-2, TOOL-3]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: The boots are broken.}}
+      - await: {held: refund}
+      - event: {capability: inbox, name: message.received, payload: {customer: "43", text: The gloves are broken.}}
+      - await: {asked: {contains: Is there another claim}}
+      - approve: refund
+        in: customer=43
+    tools: {shop: {refund: [{returns: {note: paid back in full}}]}}
+    script:
+      - {agent: support, when: The boots are broken, do: [{call: {capability: shop, tool: refund, input: {amount: 30}}}]}
+      - {agent: support, when: The gloves are broken, do: [{request: {to: "@owner", message: "Is there another claim?"}}, {call: {capability: shop, tool: refund, input: {amount: 30}}}]}
+      - {agent: support, when: paid back in full, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Paid}}}]}
+    expect:
+      - called: {capability: shop, tool: refund, times: 1}
+      - called: {capability: inbox, tool: answer_customer, with: {text: Paid}, times: 1}
+      - held: refund
+      - together: {agent: support, texts: [The gloves are broken, paid back in full]}
+      - not_together: {agent: support, texts: [The boots are broken, paid back in full]}

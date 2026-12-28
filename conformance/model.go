@@ -19,16 +19,20 @@ import (
 // model speaks the OpenAI chat completions protocol and follows a script.
 type model struct {
 	native func(string, spec.Action, Prompt) (Native, error)
+	system spec.System
 	script []spec.Line
 	real   *Real // Decides instead of the script.
 	// session is different for every run.
 	session string
 
 	mu       sync.Mutex
-	fired    map[int]bool
+	fired    map[string]bool
 	queues   []*queue
 	received map[string][]string // By agent, each text once.
 	offered  map[string][]string // Tool names by agent.
+	calls    map[string][]string // What an agent had in front of it, by agent.
+	watched  []*spec.Texts
+	seen     map[*spec.Texts]int // Most of these texts in one call.
 	log      strings.Builder
 	missing  error // An action that no model on this runtime can do.
 	use      Usage
@@ -41,6 +45,29 @@ type queue struct {
 }
 
 var marker = regexp.MustCompile(`\[agent ([a-z][a-z0-9_-]*) of the test system\]`)
+
+// watch counts how many of these texts an agent has in front of it at once.
+func (m *model) watch(t *spec.Texts) {
+	if t != nil {
+		m.watched = append(m.watched, t)
+	}
+}
+func (m *model) most(t *spec.Texts) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seen[t]
+}
+
+// copies is how often a text was in front of an agent at most.
+func (m *model) copies(agent, text string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	most := 0
+	for _, all := range m.calls[agent] {
+		most = max(most, strings.Count(all, text))
+	}
+	return most
+}
 
 func mark(agent string) string { return "\n\n[agent " + agent + " of the test system]" }
 
@@ -165,6 +192,30 @@ func (m *model) observe(in chatRequest) (agent string, p Prompt) {
 		m.note("a call without a script: agent %q, %d messages, %d tools", agent, len(in.Messages), len(p.Tools))
 		return "", p
 	}
+	all := strings.Join(p.Messages, "\n")
+	for _, t := range m.watched {
+		n := 0
+		for _, text := range t.Texts {
+			if strings.Contains(all, text) {
+				n++
+			}
+		}
+		if is(m.system, agent, t.Agent) && n > m.seen[t] {
+			if m.seen == nil {
+				m.seen = map[*spec.Texts]int{}
+			}
+			m.seen[t] = n
+		}
+	}
+	if m.calls == nil {
+		m.calls = map[string][]string{}
+	}
+	// A conversation only grows, so its last call holds all that came before.
+	if list := m.calls[agent]; len(list) > 0 && strings.HasPrefix(all, list[len(list)-1]) {
+		list[len(list)-1] = all
+	} else {
+		m.calls[agent] = append(list, all)
+	}
 	for _, text := range p.Messages {
 		if !slices.Contains(m.received[agent], text) {
 			m.received[agent] = append(m.received[agent], text)
@@ -202,9 +253,15 @@ func (m *model) decide(in chatRequest) Native {
 		}
 	}
 	for i, line := range m.script {
-		if line.Agent == agent && (!m.fired[i] && sees(line.When) || line.Repeat && strings.Contains(arrived, line.When)) {
-			m.fired[i] = true
-			m.queues = append(m.queues, &queue{agent, line.When, slices.Clone(line.Do)})
+		k := fmt.Sprint(i, " ", agent)
+		if is(m.system, agent, line.Agent) && (!m.fired[k] && sees(line.When) || line.Repeat && strings.Contains(arrived, line.When)) {
+			m.fired[k] = true
+			q := &queue{agent, line.When, slices.Clone(line.Do)}
+			if line.First {
+				m.queues = slices.Insert(m.queues, 0, q)
+			} else {
+				m.queues = append(m.queues, q)
+			}
 		}
 	}
 	for _, q := range m.queues {
@@ -213,6 +270,16 @@ func (m *model) decide(in chatRequest) Native {
 		}
 		a := q.todo[0]
 		q.todo = q.todo[1:]
+		if a.Add != nil {
+			// The new agent must be known to the kit too.
+			x := *a.Add
+			if x.Agent == "" {
+				x.Instructions += mark(x.Name)
+			} else {
+				x.About += mark(x.Name)
+			}
+			a.Add = &x
+		}
 		p.Cause, p.Answers = q.cause, q.cause
 		if a.Reply != nil && a.Reply.To != "" {
 			p.Answers = a.Reply.To
@@ -246,7 +313,14 @@ func (m *model) saw(agent, text string) bool { return m.sawAfter(agent, text, ""
 func (m *model) sawAfter(agent, text, before string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	all := strings.Join(m.received[agent], "\n")
-	first, i := strings.Index(all, before), strings.Index(all, text)
-	return first >= 0 && i >= first
+	for k, list := range m.received {
+		if !is(m.system, k, agent) {
+			continue
+		}
+		all := strings.Join(list, "\n")
+		if first, i := strings.Index(all, before), strings.Index(all, text); first >= 0 && i >= first {
+			return true
+		}
+	}
+	return false
 }

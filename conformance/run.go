@@ -144,7 +144,16 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		}
 		defer os.RemoveAll(dir)
 	}
-	m := &model{native: d.Native, script: c.Scenario.Script, real: o.Real, session: rand.Text(), fired: map[int]bool{}, received: map[string][]string{}, offered: map[string][]string{}}
+	m := &model{native: d.Native, script: c.Scenario.Script, real: o.Real, session: rand.Text(), fired: map[string]bool{}, received: map[string][]string{}, offered: map[string][]string{}}
+	for _, x := range c.Scenario.Steps {
+		if x.Await != nil {
+			m.watch(x.Await.Together)
+		}
+	}
+	for _, x := range c.Scenario.Expect {
+		m.watch(x.Together)
+		m.watch(x.NotTogether)
+	}
 	s := &tools{system: c.System, answers: c.Scenario.Tools, used: map[string]int{}}
 	modelURL, stopModel, err := serve(m)
 	if err != nil {
@@ -159,7 +168,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	}
 	defer stopTools()
 
-	local := spec.Local{APIVersion: spec.Version, Kind: "Local", Parameters: o.Parameters, Models: map[string]spec.Model{}, Capabilities: map[string]spec.Binding{}, Accept: spec.Safeguards}
+	local := spec.Local{APIVersion: spec.Version, Kind: "Local", Parameters: o.Parameters, Models: map[string]spec.Model{}, Capabilities: map[string]spec.Binding{}, People: map[string]spec.Account{}, Accept: spec.Safeguards}
 	scripted := spec.Model{Provider: "scripted", Model: "scripted", URL: modelURL + "/v1", KeyEnv: "AGENT_SYSTEM_TEST_KEY"}
 	if o.Real != nil {
 		scripted.Model = o.Real.Name
@@ -175,7 +184,13 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		for name := range x.Tools {
 			b.Tools[name] = name + Suffix
 		}
+		if personal(c.System, k) {
+			b.MCP.URL += "/{{member}}"
+		}
 		local.Capabilities[k] = b
+	}
+	for k := range c.System.People {
+		local.People[k] = spec.Account{Native: map[string]any{"user": k}}
 	}
 	resolved, err := c.System.Resolve(local)
 	if err != nil {
@@ -191,6 +206,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		a.Instructions = resolved.Agent(k).Instructions + mark(k)
 		resolved.Agents[k] = a
 	}
+	m.system, s.system = resolved, resolved
 	defer func() {
 		m.mu.Lock()
 		if m.real != nil {
@@ -220,7 +236,7 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 		}
 	}
 	for i, x := range c.Scenario.Expect {
-		if x.NotCalled != nil || x.NotReceived != nil {
+		if x.NotCalled != nil || x.NotReceived != nil || x.NotTogether != nil || x.NotAsked != nil {
 			continue
 		}
 		if err := r.wait(x); err != nil {
@@ -253,13 +269,27 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 			res.Detail = fmt.Sprintf("expect %d: %s received %q", i+1, t.Agent, t.Contains)
 			return
 		}
+		if t := x.NotTogether; t != nil && m.most(t) > 1 {
+			res.Detail = fmt.Sprintf("expect %d: %s had more than one of %q in front of it at the same time", i+1, t.Agent, t.Texts)
+			return
+		}
+		if t := x.NotAsked; t != nil {
+			if asked, _, err := r.holds(spec.Check{Asked: t}); err != nil || asked {
+				res.Detail = fmt.Sprintf("expect %d: somebody was asked %q", i+1, t.Contains)
+				return
+			}
+		}
+		if t := x.Received; t != nil && t.Times > 0 && m.copies(t.Agent, t.Contains) != t.Times {
+			res.Detail = fmt.Sprintf("expect %d: %s got %q %d times instead of %d", i+1, t.Agent, t.Contains, m.copies(t.Agent, t.Contains), t.Times)
+			return
+		}
 		if t := x.Called; t != nil && t.Times > 0 && s.count(*t) != t.Times {
 			res.Detail = fmt.Sprintf("expect %d: %s was called %d times instead of %d", i+1, t.Tool, s.count(*t), t.Times)
 			return
 		}
 		if t := x.Work; t != nil && t.Times > 0 {
-			if list, err := d.Work(ctx); err != nil || titled(t, list) != t.Times {
-				res.Detail = fmt.Sprintf("expect %d: %s has %d pieces of work instead of %d", i+1, t.Agent, titled(t, list), t.Times)
+			if list, err := d.Work(ctx); err != nil || r.titled(t, list) != t.Times {
+				res.Detail = fmt.Sprintf("expect %d: %s has %d pieces of work instead of %d", i+1, t.Agent, r.titled(t, list), t.Times)
 				return
 			}
 		}
@@ -278,30 +308,30 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	return
 }
 
-// Without is the system after an agent was removed.
-func Without(sys spec.System, agent string) spec.System {
-	left := func(names []string) []string {
-		return slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == agent })
-	}
-	sys.Agents, sys.Triggers = maps.Clone(sys.Agents), maps.Clone(sys.Triggers)
-	delete(sys.Agents, agent)
-	for k, a := range sys.Agents {
-		if c := a.Communication; c != nil {
-			a.Communication = &spec.Communication{Send: left(c.Send), Request: left(c.Request), Delegate: left(c.Delegate)}
-			sys.Agents[k] = a
+// personal reports whether only groups use a capability. Each of their agents
+// then gets a connection of its own.
+func personal(sys spec.System, capability string) bool {
+	used := false
+	for _, a := range sys.Agents {
+		if slices.Contains(a.Capabilities, capability) {
+			if a.Count == nil {
+				return false
+			}
+			used = true
 		}
 	}
-	maps.DeleteFunc(sys.Triggers, func(_ string, t spec.Trigger) bool { return t.Agent == agent })
-	if sys.Entry == agent {
-		sys.Entry = ""
-	}
-	return sys
+	return used
+}
+
+// is reports whether an agent is the one that a scenario names, or in its group.
+func is(sys spec.System, agent, name string) bool {
+	return agent == name || slices.Contains(sys.Groups[name].Members, agent)
 }
 
 // titled counts the work of the agent with this title.
-func titled(c *spec.WorkCheck, list []Work) (n int) {
+func (r *run) titled(c *spec.WorkCheck, list []Work) (n int) {
 	for _, w := range list {
-		if w.Agent == c.Agent && strings.Contains(w.Title, c.Title) {
+		if is(r.system, w.Agent, c.Agent) && strings.Contains(w.Title, c.Title) {
 			n++
 		}
 	}
@@ -331,7 +361,7 @@ type run struct {
 func (r *run) step(s spec.Step) error {
 	switch {
 	case s.Send != nil:
-		return r.d.Send(r.ctx, s.Send.To, s.Send.Message)
+		return r.d.Send(r.ctx, *s.Send)
 	case s.Trigger != "":
 		return r.d.Trigger(r.ctx, s.Trigger)
 	case s.Event != nil:
@@ -347,7 +377,7 @@ func (r *run) step(s spec.Step) error {
 	case s.Remove != "":
 		return r.d.Remove(r.ctx, s.Remove)
 	case s.Answer != nil:
-		return r.d.Answer(r.ctx, s.Answer.To, s.Answer.Message)
+		return allowed(s, r.d.Answer(r.ctx, cmp.Or(s.As, spec.Owner), *s.Answer))
 	case s.Await != nil:
 		return r.wait(*s.Await)
 	}
@@ -359,11 +389,22 @@ func (r *run) step(s spec.Step) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(held, func(h Held) bool { return h.Tool == name })
+	i := slices.IndexFunc(held, func(h Held) bool { return h.Tool == name && (s.In == "" || h.Conversation == s.In) })
 	if i < 0 {
 		return fmt.Errorf("%s no longer waits", name)
 	}
-	return r.d.Decide(r.ctx, held[i], s.Approve != "")
+	return allowed(s, r.d.Decide(r.ctx, cmp.Or(s.As, spec.Owner), held[i], s.Approve != ""))
+}
+
+// allowed turns an error into a success if the runtime had to refuse the step.
+func allowed(s spec.Step, err error) error {
+	switch {
+	case !s.Refused || errors.Is(err, ErrUnsupported):
+		return err
+	case err == nil:
+		return fmt.Errorf("%s was allowed to do this", s.As)
+	}
+	return nil
 }
 
 // soon moves the schedules that a scenario misses to a time that comes soon.
@@ -422,7 +463,8 @@ func (r *run) holds(c spec.Check) (bool, string, error) {
 	said := func(x *spec.Text, question bool) (bool, error) {
 		list, err := r.d.Seen(r.ctx)
 		return slices.ContainsFunc(list, func(s Said) bool {
-			return (s.Agent == x.Agent || x.Agent == "") && s.Question == question && strings.Contains(s.Text, x.Contains)
+			return (is(r.system, s.Agent, x.Agent) || x.Agent == "") && s.Question == question && strings.Contains(s.Text, x.Contains) &&
+				(s.Person == x.Person || x.Person == "") && (s.Conversation == x.Conversation || x.Conversation == "")
 		}), err
 	}
 	switch {
@@ -430,10 +472,12 @@ func (r *run) holds(c spec.Check) (bool, string, error) {
 		return r.model.sawAfter(c.Received.Agent, c.Received.Contains, c.Received.After), fmt.Sprintf("%s receives %q", c.Received.Agent, c.Received.Contains), nil
 	case c.Answered != nil:
 		ok, err := said(c.Answered, false)
-		return ok, fmt.Sprintf("%s answers %q", c.Answered.Agent, c.Answered.Contains), err
+		return ok, fmt.Sprintf("%s says %q", cmp.Or(c.Answered.Agent, "somebody"), c.Answered.Contains), err
 	case c.Asked != nil:
 		ok, err := said(c.Asked, true)
 		return ok, fmt.Sprintf("%s asks %q", cmp.Or(c.Asked.Agent, "an agent"), c.Asked.Contains), err
+	case c.Together != nil:
+		return r.model.most(c.Together) == len(c.Together.Texts), fmt.Sprintf("%s has %q in front of it at the same time", c.Together.Agent, c.Together.Texts), nil
 	case c.Called != nil:
 		return r.tools.count(*c.Called) >= max(1, c.Called.Times), c.Called.Tool + " is called", nil
 	case c.Held != "":
@@ -444,9 +488,9 @@ func (r *run) holds(c spec.Check) (bool, string, error) {
 		var states []string
 		ok := slices.ContainsFunc(list, func(w Work) bool {
 			states = append(states, fmt.Sprintf("%s/%s/%s", w.Agent, w.Title, w.Status))
-			return w.Agent == c.Work.Agent && strings.Contains(w.Title, c.Work.Title) && w.Status == c.Work.Status && includes(w.Data, c.Work.Data)
+			return is(r.system, w.Agent, c.Work.Agent) && strings.Contains(w.Title, c.Work.Title) && w.Status == c.Work.Status && includes(w.Data, c.Work.Data)
 		})
-		ok = ok && titled(c.Work, list) >= c.Work.Times
+		ok = ok && r.titled(c.Work, list) >= c.Work.Times
 		return ok, fmt.Sprintf("work of %s is %s (now: %s)", c.Work.Agent, c.Work.Status, strings.Join(states, ", ")), err
 	}
 	return true, "", nil

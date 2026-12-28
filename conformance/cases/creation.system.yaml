@@ -1,0 +1,22 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Creation
+entry: manager
+agents:
+  manager:
+    instructions: You add an agent for each client.
+    capabilities: [books, mailbox]
+    permissions: {books: {ask: [write_off]}}
+    communication: {delegate: [client]}
+    creation: {agents: [client], any_instructions: true, max: 2}
+  client:
+    count: 0
+    instructions: You look after one client.
+    capabilities: [mailbox]
+    permissions: {mailbox: {ask: [send_mail]}}
+  auditor:
+    count: 1
+    instructions: You check the books.
+capabilities:
+  mailbox: {tools: {send_mail: {description: Send a mail}, find_mail: {description: Find a mail, read_only: true}}}
+  books: {tools: {write_off: {description: Write off a sum}}}

@@ -45,7 +45,8 @@ type host struct {
 	seen []string
 }
 
-func (h *host) Turn(_ context.Context, agent, id, text string) (Turn, error) {
+func (h *host) Turn(_ context.Context, at Place, id, text string) (Turn, error) {
+	agent := at.Agent
 	h.mu.Lock()
 	h.seen = append(h.seen, agent+": "+text)
 	h.mu.Unlock()
@@ -100,22 +101,22 @@ func TestWorkComesBackOnceAndSurvivesARestart(t *testing.T) {
 	h.turn = func(agent, _, text string) (Turn, error) {
 		switch {
 		case strings.Contains(text, "Start"):
-			_, err := b.call("lead", "hand_over", input{To: "desk", Title: "Count", Message: "Count the boxes."})
+			_, err := b.call(Place{Agent: "lead"}, "hand_over", input{To: "desk", Title: "Count", Message: "Count the boxes."})
 			return Turn{Text: "I handed it over."}, err
 		case strings.Contains(text, "finished"):
 			return Turn{Text: "There are 7."}, nil
 		case strings.Contains(text, "Count the boxes"):
-			if _, err := b.call("desk", "reply", input{MessageID: id(text), Message: "Seven", Data: map[string]any{"n": "x"}}); err == nil {
+			if _, err := b.call(Place{Agent: "desk"}, "reply", input{MessageID: id(text), Message: "Seven", Data: map[string]any{"n": "x"}}); err == nil {
 				t.Error("wrong data was accepted")
 			}
-			if _, err := b.call("lead", "reply", input{MessageID: id(text), Message: "Mine", Data: map[string]any{"n": 1.0}}); err == nil {
+			if _, err := b.call(Place{Agent: "lead"}, "reply", input{MessageID: id(text), Message: "Mine", Data: map[string]any{"n": 1.0}}); err == nil {
 				t.Error("another agent answered")
 			}
-			_, err := b.call("desk", "reply", input{MessageID: id(text), Message: "Seven", Data: map[string]any{"n": 7.0}})
+			_, err := b.call(Place{Agent: "desk"}, "reply", input{MessageID: id(text), Message: "Seven", Data: map[string]any{"n": 7.0}})
 			if err != nil {
 				t.Error(err)
 			}
-			if _, err := b.call("desk", "reply", input{MessageID: id(text), Message: "Again", Data: map[string]any{"n": 8.0}}); err == nil {
+			if _, err := b.call(Place{Agent: "desk"}, "reply", input{MessageID: id(text), Message: "Again", Data: map[string]any{"n": 8.0}}); err == nil {
 				t.Error("answered twice")
 			}
 		}
@@ -124,7 +125,7 @@ func TestWorkComesBackOnceAndSurvivesARestart(t *testing.T) {
 	b = start(t, h, nil, path)
 	_ = b.SetStopped("desk", true)
 	b.Run()
-	if err := b.Message("lead", "Start"); err != nil {
+	if err := b.Message("lead", "", "Start"); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "work waits", func() bool { w := b.Work(); return len(w) == 1 && w[0].Status == "open" })
@@ -148,17 +149,17 @@ func TestCancelledWorkIsNeverDelivered(t *testing.T) {
 	b := start(t, h, nil, filepath.Join(t.TempDir(), "s"))
 	_ = b.SetStopped("desk", true)
 	b.Run()
-	if _, err := b.call("lead", "hand_over", input{To: "desk", Title: "Secret", Message: "Secret work"}); err != nil {
+	if _, err := b.call(Place{Agent: "lead"}, "hand_over", input{To: "desk", Title: "Secret", Message: "Secret work"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.call("desk", "cancel", input{MessageID: "m1"}); err == nil {
+	if _, err := b.call(Place{Agent: "desk"}, "cancel", input{MessageID: "m1"}); err == nil {
 		t.Fatal("the worker cancelled it")
 	}
-	if _, err := b.call("lead", "cancel", input{MessageID: "m1"}); err != nil {
+	if _, err := b.call(Place{Agent: "lead"}, "cancel", input{MessageID: "m1"}); err != nil {
 		t.Fatal(err)
 	}
 	_ = b.SetStopped("desk", false)
-	_ = b.Message("desk", "Ping")
+	_ = b.Message("desk", "", "Ping")
 	eventually(t, "the next message", func() bool { return h.count("Ping") == 1 })
 	if h.count("Secret") != 0 {
 		t.Fatal(h.seen)
@@ -169,13 +170,13 @@ func TestEndlessTalkAsksTheOwner(t *testing.T) {
 	h := &host{}
 	var b *Bridge
 	h.turn = func(agent, _, _ string) (Turn, error) {
-		_, err := b.call(agent, "send_message", input{To: map[string]string{"lead": "desk", "desk": "lead"}[agent], Message: "And you?"})
+		_, err := b.call(Place{Agent: agent}, "send_message", input{To: map[string]string{"lead": "desk", "desk": "lead"}[agent], Message: "And you?"})
 		return Turn{}, err
 	}
 	b = start(t, h, nil, filepath.Join(t.TempDir(), "s"))
 	b.limit = 6
 	b.Run()
-	_ = b.Message("lead", "Say hello")
+	_ = b.Message("lead", "", "Say hello")
 	asked := func(n int) func() bool {
 		return func() bool { s := b.Said(); return len(s) == n && s[n-1].Question && s[n-1].Open }
 	}
@@ -184,12 +185,12 @@ func TestEndlessTalkAsksTheOwner(t *testing.T) {
 	if n := h.count(""); n != 6 {
 		t.Fatal(n)
 	}
-	if err := b.Reply(b.Said()[0].Agent, "yes"); err != nil {
+	if err := b.Reply(spec.Owner, b.Said()[0].ID, "yes"); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the owner is asked again", asked(2))
 	seen := h.count("")
-	if err := b.Reply(b.Said()[1].Agent, "No"); err != nil {
+	if err := b.Reply(spec.Owner, b.Said()[1].ID, "No"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -206,7 +207,7 @@ func TestBudgetHoldsNewWork(t *testing.T) {
 	b.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	b.Run()
 	for i := range 3 {
-		_ = b.Message("lead", fmt.Sprint("Job ", i))
+		_ = b.Message("lead", "", fmt.Sprint("Job ", i))
 	}
 	eventually(t, "a question", func() bool { return slices.ContainsFunc(b.Said(), func(s Said) bool { return s.Question }) })
 	time.Sleep(30 * time.Millisecond)
@@ -254,28 +255,28 @@ func TestOwnerQuestionsAndReminder(t *testing.T) {
 	h.turn = func(agent, _, text string) (Turn, error) {
 		switch {
 		case strings.Contains(text, "Order"):
-			_, err := b.call("lead", "ask", input{To: spec.Owner, Message: "How many?"})
+			_, err := b.call(Place{Agent: "lead"}, "ask", input{To: spec.Owner, Message: "How many?"})
 			return Turn{}, err
 		case strings.Contains(text, "Twelve"):
 			return Turn{Text: "Ordered twelve."}, nil
 		case strings.Contains(text, "still open"):
-			_, err := b.call("desk", "reply", input{MessageID: id(text), Message: "Sorry", Failed: true})
+			_, err := b.call(Place{Agent: "desk"}, "reply", input{MessageID: id(text), Message: "Sorry", Failed: true})
 			return Turn{}, err
 		}
 		return Turn{Text: "I forgot to reply."}, nil
 	}
 	b = start(t, h, nil, filepath.Join(t.TempDir(), "s"))
 	b.Run()
-	_ = b.Message("lead", "Order")
+	_ = b.Message("lead", "", "Order")
 	eventually(t, "a question", func() bool { s := b.Said(); return len(s) > 0 && s[0].Open })
-	if err := b.Reply("lead", "Twelve"); err != nil {
+	if err := b.Reply(spec.Owner, b.Said()[0].ID, "Twelve"); err != nil {
 		t.Fatal(err)
 	}
-	if b.Reply("lead", "Again") == nil {
+	if b.Reply(spec.Owner, b.Said()[0].ID, "Again") == nil {
 		t.Fatal("answered twice")
 	}
 	eventually(t, "the order", func() bool { return b.Said()[len(b.Said())-1].Text == "Ordered twelve." })
-	_, _ = b.call("lead", "hand_over", input{To: "desk", Title: "T", Message: "Do it"})
+	_, _ = b.call(Place{Agent: "lead"}, "hand_over", input{To: "desk", Title: "T", Message: "Do it"})
 	eventually(t, "failed work", func() bool { return b.Work()[0].Status == "failed" })
 	eventually(t, "the lead knows", func() bool { return h.count("could not do") == 1 })
 }
@@ -293,7 +294,7 @@ func TestFailedTurnRunsAgainWithTheSameID(t *testing.T) {
 	b := start(t, h, nil, filepath.Join(t.TempDir(), "s"))
 	retry = 10 * time.Millisecond
 	b.Run()
-	_ = b.Message("lead", "Hello")
+	_ = b.Message("lead", "", "Hello")
 	eventually(t, "a second try", func() bool { return len(b.Said()) == 1 })
 	if !slices.Equal(ids, []string{"m1", "m1"}) {
 		t.Fatal(ids)
@@ -325,7 +326,7 @@ func TestToolServerKnowsWhoCalls(t *testing.T) {
 	if !slices.Equal(names, []string{"ask", "send_message", "reply", "cancel"}) {
 		t.Fatal(names)
 	}
-	if _, body = post("desk", b.Token("desk"), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hand_over","arguments":{"to":"lead","title":"x","message":"y"}}}`); !strings.Contains(body, `"isError":true`) {
+	if _, body = post("desk", b.Token("desk"), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hand_over","arguments":{"to":"lead","title":"x","message":"y"}}}`); !strings.Contains(body, "Refused: ") {
 		t.Fatal(body)
 	}
 }
@@ -341,7 +342,7 @@ func TestWorkWithoutAnAnswerFails(t *testing.T) {
 			}}
 			b := start(t, h, nil, filepath.Join(t.TempDir(), "s"))
 			b.Run()
-			_, _ = b.call("lead", "hand_over", input{To: "desk", Title: "T", Message: "Do it"})
+			_, _ = b.call(Place{Agent: "lead"}, "hand_over", input{To: "desk", Title: "T", Message: "Do it"})
 			eventually(t, "the lead knows", func() bool { return h.count("could not do") == 1 })
 			if b.Work()[0].Status != "failed" {
 				t.Fatal(b.Work())
@@ -363,10 +364,10 @@ func TestARemovedAgentIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.call("lead", "hand_over", input{To: "desk", Title: "Count", Message: "Count it."}); err != nil {
+	if _, err := b.call(Place{Agent: "lead"}, "hand_over", input{To: "desk", Title: "Count", Message: "Count it."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Message("desk", "Hello."); err != nil {
+	if err := b.Message("desk", "", "Hello."); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // The second start has nothing left to tell.
@@ -413,14 +414,14 @@ triggers:
 		{"document.created", map[string]any{"folder": "invoices", "size": 3, "name": "a.pdf"}, 1},
 		{"document.deleted", nil, 2},
 	} {
-		if err := b.Event("archive", x.name, x.payload); err != nil || len(b.s.Messages) != x.want {
+		if err := b.Event(spec.NewEvent{Capability: "archive", Name: x.name, Payload: x.payload}); err != nil || len(b.s.Messages) != x.want {
 			t.Fatalf("%s %v: %d messages, %v", x.name, x.payload, len(b.s.Messages), err)
 		}
 	}
 	if m := b.s.Messages[0]; m.Kind != Delegate || m.Title != "Check" || !strings.Contains(m.Text, "a.pdf") {
 		t.Fatalf("%+v", m)
 	}
-	if b.Event("archive", "document.moved", nil) == nil || b.Event("mail", "document.created", nil) == nil {
+	if b.Event(spec.NewEvent{Capability: "archive", Name: "document.moved"}) == nil || b.Event(spec.NewEvent{Capability: "mail", Name: "document.created"}) == nil {
 		t.Fatal("an unknown event was accepted")
 	}
 }

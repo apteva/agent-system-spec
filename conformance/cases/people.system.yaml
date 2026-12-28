@@ -1,0 +1,17 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: People
+entry: line
+people:
+  operator: {description: Runs the line during the shift}
+  planner: {description: Plans the week}
+agents:
+  line:
+    instructions: You fill bottles.
+    communication: {send: ["@planner"], request: ["@operator"]}
+    capabilities: [filling]
+    permissions: {filling: {ask: [start], approver: "@operator"}}
+  clerk:
+    instructions: You write letters.
+capabilities:
+  filling: {tools: {start: {description: Start the line}}}

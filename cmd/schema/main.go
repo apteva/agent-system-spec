@@ -21,7 +21,7 @@ type writer struct {
 	done map[string]bool // Types that types.ts already has.
 }
 
-var patterns = map[string]string{"key": spec.KeyPattern, "event": spec.EventPattern, "vendor": spec.VendorPattern, "id": spec.VendorPattern, "semver": spec.SemverPattern}
+var patterns = map[string]string{"key": spec.KeyPattern, "event": spec.EventPattern, "vendor": spec.VendorPattern, "id": spec.VendorPattern, "semver": spec.SemverPattern, "person": spec.PersonPattern, "duration": spec.DurationPattern, "conversation": spec.ConversationPattern}
 
 func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 	if t.Kind() == reflect.Pointer {
@@ -60,6 +60,9 @@ func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 			for i := range t.NumField() {
 				f := t.Field(i)
 				k, optional := strings.CutSuffix(f.Tag.Get("json"), ",omitempty")
+				if k == "-" {
+					continue
+				}
 				p, n := w.describe(f.Type, f.Tag)
 				props[k] = p
 				if optional {

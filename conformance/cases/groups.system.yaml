@@ -1,0 +1,24 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Groups
+entry: lead
+agents:
+  lead:
+    instructions: You lead the team.
+    communication: {send: [worker], delegate: [worker]}
+  worker:
+    count: 3
+    instructions: You carry boxes.
+    capabilities: [radio]
+    communication: {send: [worker, lead]}
+capabilities:
+  radio:
+    tools: {call_base: {description: Speak to the base}}
+    events:
+      battery.low: {payload: {type: object, properties: {level: {type: integer}}}}
+      guest.called: {payload: {type: object, properties: {guest: {type: string}, text: {type: string}}}}
+triggers:
+  morning: {agent: worker, schedule: {every: day, at: "06:00"}, message: The gates are open.}
+  sweep: {agent: worker, schedule: {every: day, at: "20:00"}, title: Sweep the hall, message: The hall needs a broom.}
+  low: {agent: worker, event: {capability: radio, names: [battery.low]}, message: Your battery is low.}
+  guest: {agent: worker, event: {capability: radio, names: [guest.called]}, conversation: guest, title: Guest, message: A guest called.}

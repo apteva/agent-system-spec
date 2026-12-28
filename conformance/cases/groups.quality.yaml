@@ -1,0 +1,95 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  all:
+    description: A message to a group reaches all the others in it.
+    covers: [GROUP-2]
+    steps:
+      - send: {to: lead, message: Tell them about the rain.}
+      - await: {received: {agent: worker-3, contains: Rain is coming}}
+      - send: {to: worker-2, message: Ask for silence.}
+    script:
+      - {agent: lead, when: Tell them about the rain, do: [{send: {to: worker, message: Rain is coming.}}]}
+      - {agent: worker-2, when: Ask for silence, do: [{send: {to: worker, message: Please be quiet.}}]}
+    expect:
+      - received: {agent: worker-1, contains: Rain is coming}
+      - received: {agent: worker-2, contains: Rain is coming}
+      - received: {agent: worker-1, contains: Please be quiet}
+      - received: {agent: worker-3, contains: Please be quiet}
+      - not_received: {agent: worker-2, contains: Please be quiet}
+  one:
+    description: Work goes to the one with the least open work. Each has a history of its own.
+    covers: [GROUP-1, GROUP-2]
+    steps:
+      - stop: worker-1
+      - stop: worker-2
+      - stop: worker-3
+      - send: {to: lead, message: Move the three boxes.}
+      - await: {work: {agent: worker, title: Move a box, status: open, times: 3}}
+      - start: worker-1
+      - start: worker-2
+      - start: worker-3
+    script:
+      - agent: lead
+        when: Move the three boxes
+        do:
+          - delegate: {to: worker, title: Move a box, message: Take the red box.}
+          - delegate: {to: worker, title: Move a box, message: Take the tin box.}
+          - delegate: {to: worker, title: Move a box, message: Take the big box.}
+      - {agent: worker, when: Take the, do: [{reply: {message: It is moved.}}]}
+    expect:
+      - work: {agent: worker-1, title: Move a box, status: done, times: 1}
+      - work: {agent: worker-2, title: Move a box, status: done, times: 1}
+      - work: {agent: worker-3, title: Move a box, status: done, times: 1}
+      - not_together: {agent: worker, texts: [Take the red box, Take the tin box, Take the big box]}
+  name:
+    description: A single one can be reached by its name, and works with its own connection.
+    covers: [GROUP-1]
+    steps: [{send: {to: lead, message: Send the second one.}}]
+    tools: {radio: {call_base: [{returns: {note: the base hears you}}]}}
+    script:
+      - {agent: lead, when: Send the second one, do: [{delegate: {to: worker-2, title: Scout, message: Go to the north gate.}}]}
+      - {agent: worker, when: Go to the north gate, do: [{call: {capability: radio, tool: call_base}}]}
+      - {agent: worker, when: the base hears you, do: [{reply: {to: Go to the north gate, message: I am at the gate.}}]}
+      - {agent: lead, when: I am at the gate, do: [{reply: {to: Send the second one, message: The scout has arrived.}}]}
+    expect:
+      - answered: {agent: lead, contains: The scout has arrived}
+      - called: {capability: radio, tool: call_base, agent: worker-2, times: 1}
+      - called: {capability: radio, tool: call_base, times: 1}
+      - not_received: {agent: worker-1, contains: Go to the north gate}
+      - not_received: {agent: worker-3, contains: Go to the north gate}
+  schedule:
+    description: A schedule with a title gives work to one, and one without a title reaches all.
+    covers: [GROUP-3]
+    steps: [{trigger: morning}, {trigger: sweep}]
+    script:
+      - {agent: worker, when: The hall needs a broom, do: [{reply: {message: The hall is clean.}}]}
+    expect:
+      - received: {agent: worker-1, contains: The gates are open}
+      - received: {agent: worker-2, contains: The gates are open}
+      - received: {agent: worker-3, contains: The gates are open}
+      - work: {agent: worker, title: Sweep the hall, status: done, times: 1}
+  own-event:
+    description: What happens on the connection of one agent reaches only this one.
+    covers: [GROUP-3]
+    steps: [{event: {capability: radio, name: battery.low, agent: worker-3, payload: {level: 9}}}]
+    expect:
+      - received: {agent: worker-3, contains: Your battery is low}
+      - not_received: {agent: worker-1, contains: Your battery is low}
+      - not_received: {agent: worker-2, contains: Your battery is low}
+  keeps:
+    description: Within a conversation, it is always the same one.
+    covers: [GROUP-2]
+    steps:
+      - event: {capability: radio, name: guest.called, payload: {guest: ann, text: I am at the door.}}
+      - event: {capability: radio, name: guest.called, payload: {guest: bob, text: I am at the pool.}}
+      - await: {work: {agent: worker, title: Guest, status: done, times: 2}}
+      - event: {capability: radio, name: guest.called, payload: {guest: ann, text: It is still closed.}}
+    script:
+      - {agent: worker, when: I am at the door, do: [{reply: {message: Coming to the door.}}]}
+      - {agent: worker, when: I am at the pool, do: [{reply: {message: Coming to the pool.}}]}
+      - {agent: worker, when: It is still closed, do: [{reply: {message: One moment.}}]}
+    expect:
+      - work: {agent: worker, title: Guest, status: done, times: 3}
+      - together: {agent: worker, texts: [I am at the door, It is still closed]}
+      - not_together: {agent: worker, texts: [I am at the pool, It is still closed]}
