@@ -18,3 +18,10 @@ features:
   tool_deny: {level: exact}
   tool_ask: {level: exact}
   models: {level: exact}
+  events: {level: exact, note: "Not in 0.100.51. A service that cannot register webhooks needs the address of each trigger once."}
+  conversations: {level: approximate, note: "Not in 0.100.51. Each conversation has a history of its own, but an agent has one memory, and the own tools of Apteva can carry text from one conversation to another."}
+  people: {level: exact, note: "Not in 0.100.51. A person needs an account in the project. Any role will do."}
+  count: {level: exact, note: "Not in 0.100.51. Every agent is a program of its own, so a small computer runs some tens of them. To make a group smaller, remove its agents first."}
+  creation: {level: exact, note: "Not in 0.100.51. If each agent of a group has a connection of its own, a new one needs its connection first."}
+  urgent: {level: exact, note: "Not in 0.100.51. A tool call that already runs is finished."}
+  expires: {level: exact, note: "Not in 0.100.51."}
