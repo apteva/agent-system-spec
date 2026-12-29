@@ -1,0 +1,6 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Tutor
+agents:
+  tutor:
+    instructions: Teach me Spanish. Correct one mistake at a time. Speak more Spanish each week.

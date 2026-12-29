@@ -40,6 +40,45 @@ scenarios:
     expect:
       - called: {capability: house, tool: park, times: 1}
       - called: {capability: house, tool: ring, before: park, times: 1}
+  back:
+    description: An agent that has answered an urgent message goes on with its earlier work.
+    covers: [MSG-8]
+    steps:
+      - send: {to: robot, message: Clean the whole house.}
+      - await: {called: {capability: house, tool: vacuum}}
+      - trigger: flood
+    tools: {house: {vacuum: [{takes: 5s}]}}
+    script:
+      - {agent: robot, when: Clean the whole house, do: [{call: {capability: house, tool: vacuum}}, {call: {capability: house, tool: park}}, {reply: {message: The house is clean.}}]}
+      - {agent: robot, when: Water is on the floor, first: true, do: [{call: {capability: house, tool: ring}}, {reply: {message: The bell rang.}}]}
+    expect:
+      - work: {agent: robot, title: Flood, status: done}
+      - called: {capability: house, tool: park, times: 1}
+      - answered: {agent: robot, contains: The house is clean}
+  at-work:
+    description: An agent that works for another one gets an urgent message too, and can write to others meanwhile.
+    covers: [MSG-1, MSG-8]
+    steps:
+      - send: {to: neighbor, message: Have the stairs cleaned.}
+      - await: {called: {capability: house, tool: vacuum}}
+      - trigger: fire
+    tools: {house: {vacuum: [{takes: 5s}]}}
+    script:
+      - {agent: neighbor, when: Have the stairs cleaned, do: [{delegate: {to: robot, title: Clean the stairs, message: Clean every step.}}]}
+      - agent: robot
+        when: Clean every step
+        do:
+          - call: {capability: house, tool: vacuum, input: {room: stairs}}
+          - call: {capability: house, tool: vacuum, input: {room: landing}}
+          - call: {capability: house, tool: park}
+          - reply: {message: The stairs are clean.}
+      - {agent: robot, when: There is smoke in the kitchen, first: true, do: [{call: {capability: house, tool: ring}}, {send: {to: neighbor, message: Please bring water.}}]}
+      - {agent: neighbor, when: The stairs are clean, do: [{reply: {to: Have the stairs cleaned, message: Everything is clean.}}]}
+    expect:
+      - called: {capability: house, tool: ring, before: park, times: 1}
+      - received: {agent: neighbor, contains: Please bring water}
+      - work: {agent: robot, title: Clean the stairs, status: done}
+      - answered: {agent: neighbor, contains: Everything is clean}
   held:
     description: An agent that waits for a decision gets an urgent message at once.
     covers: [MSG-8]

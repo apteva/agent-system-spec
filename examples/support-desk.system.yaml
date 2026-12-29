@@ -1,0 +1,20 @@
+# One agent for all customers. Each customer has a conversation of their own.
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Support desk
+agents:
+  support:
+    instructions: Answer customers. Look into technical problems yourself. Refund only what the rules allow.
+    capabilities: [inbox, shop, logs]
+    permissions: {shop: {ask: [refund]}}
+capabilities:
+  inbox:
+    tools: {reply_to_customer: {description: Write to the customer}}
+    events: {message.received: {payload: {type: object, properties: {customer: {type: string}, text: {type: string}}, required: [customer]}}}
+  shop:
+    tools: {find_order: {read_only: true}, refund: {description: Pay money back}}
+    events: {parcel.lost: {payload: {type: object, properties: {customer: {type: string}, order: {type: integer}}, required: [customer]}}}
+  logs: {tools: {search_logs: {read_only: true}}}
+triggers:
+  mail: {agent: support, event: {capability: inbox, names: [message.received]}, conversation: customer, message: The customer wrote.}
+  lost: {agent: support, event: {capability: shop, names: [parcel.lost]}, conversation: customer, title: Lost parcel, message: Tell the customer about the lost parcel and offer the money back.}

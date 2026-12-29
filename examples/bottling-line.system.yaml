@@ -1,0 +1,35 @@
+# Three people work with two agents. The guards of a machine stay out of reach of every agent.
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Bottling line
+entry: line
+people:
+  operator: {description: Runs the line during the shift}
+  chemist: {description: Decides about recipes and samples}
+agents:
+  line:
+    instructions: Reach the plan of the shift. Quality comes before speed. Change one value at a time. Report every stop with its cause.
+    communication: {request: [quality, "@operator"]}
+    capabilities: [plan, filling, packing]
+    permissions:
+      filling: {ask: [start, change_recipe], deny: [bypass_guard], approver: "@operator"}
+      packing: {ask: [start], deny: [bypass_guard], approver: "@operator"}
+  quality:
+    instructions: Judge samples by the numbers only. Stop a batch rather than pass a doubt.
+    communication: {send: ["@chemist"], request: ["@chemist"]}
+    capabilities: [laboratory]
+capabilities:
+  plan: {tools: {read_plan: {read_only: true}}}
+  filling:
+    tools:
+      read_state: {read_only: true}
+      set_speed: {input: {type: object, properties: {bottles_per_minute: {type: integer, minimum: 0, maximum: 400}}, required: [bottles_per_minute]}}
+      start: {}
+      change_recipe: {}
+      bypass_guard: {}
+    events: {machine.stopped: {payload: {type: object, properties: {code: {type: string}}}}}
+  packing: {tools: {read_state: {read_only: true}, set_speed: {}, start: {}, bypass_guard: {}}}
+  laboratory: {tools: {measure_sample: {read_only: true}, stop_batch: {}}}
+triggers:
+  stop: {agent: line, event: {capability: filling, names: [machine.stopped]}, urgent: true, title: Machine stopped, message: Find the cause.}
+  sample: {agent: quality, schedule: {every: 15m}, title: Sample, expires: 15m, message: Test one sample.}

@@ -1,0 +1,14 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Researcher
+parameters: {topic: {type: string}}
+agents:
+  researcher:
+    instructions: "Follow {{topic}}. Report only what is new, and always with its source."
+    capabilities: [web, notes]
+    budget: {tokens: 300000, period: day}
+capabilities:
+  web: {tools: {search: {read_only: true}, open_page: {read_only: true}}}
+  notes: {tools: {read_notes: {read_only: true}, write_note: {}}}
+triggers:
+  weekly: {agent: researcher, schedule: {every: week, on: [friday], at: "16:00"}, title: Weekly report, message: Write what changed this week.}

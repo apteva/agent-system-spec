@@ -1,0 +1,17 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Energy site
+agents:
+  dispatcher:
+    instructions: Cover the demand at the lowest cost. Keep a fifth of the battery for outages.
+    capabilities: [weather, storage]
+    permissions: {storage: {ask: [island_mode]}}
+capabilities:
+  weather: {tools: {read_forecast: {read_only: true}}}
+  storage:
+    tools: {read_charge: {read_only: true}, set_plan: {input: {type: object, properties: {kw: {type: array, minItems: 24, maxItems: 24, items: {type: number, minimum: -50, maximum: 50}}}, required: [kw]}}, island_mode: {}}
+    events: {grid.lost: {}}
+triggers:
+  plan: {agent: dispatcher, schedule: {every: day, at: "12:30", timezone: Europe/Paris}, title: Plan for tomorrow, message: Plan the next day.}
+  charge: {agent: dispatcher, schedule: {every: 15m}, expires: 10m, message: Compare the charge with the plan.}
+  outage: {agent: dispatcher, event: {capability: storage, names: [grid.lost]}, urgent: true, title: Outage, message: The grid is gone. Ask before you switch to island mode.}

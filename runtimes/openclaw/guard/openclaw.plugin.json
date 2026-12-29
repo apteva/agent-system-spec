@@ -1,8 +1,9 @@
 {
   "id": "agent-system-guard",
   "name": "Agent system guard",
-  "description": "Enforces the contacts and tool rules of an agent system file.",
+  "description": "Carries messages and work between the agents of an agent system file, and enforces its rules.",
   "categories": ["other"],
   "activation": {"onStartup": true},
-  "configSchema": {"type": "object", "properties": {"agents": {"type": "object"}, "schedules": {"type": "array"}}, "required": ["agents"], "additionalProperties": false}
+  "contracts": {"tools": ["send_message", "ask", "hand_over", "cancel"]},
+  "configSchema": {"type": "object", "properties": {"agents": {"type": "object"}, "groups": {"type": "object"}, "schedules": {"type": "array"}, "events": {"type": "array"}}, "required": ["agents"], "additionalProperties": false}
 }

@@ -101,13 +101,13 @@ scenarios:
       - event: {capability: inbox, name: message.received, payload: {customer: "42", text: The boots are broken.}}
       - await: {held: refund}
       - event: {capability: inbox, name: message.received, payload: {customer: "43", text: The gloves are broken.}}
-      - await: {asked: {contains: Is there another claim}}
+      - await: {called: {capability: inbox, tool: answer_customer, with: {text: One moment}}}
       - approve: refund
         in: customer=43
     tools: {shop: {refund: [{returns: {note: paid back in full}}]}}
     script:
       - {agent: support, when: The boots are broken, do: [{call: {capability: shop, tool: refund, input: {amount: 30}}}]}
-      - {agent: support, when: The gloves are broken, do: [{request: {to: "@owner", message: "Is there another claim?"}}, {call: {capability: shop, tool: refund, input: {amount: 30}}}]}
+      - {agent: support, when: The gloves are broken, do: [{call: {capability: inbox, tool: answer_customer, input: {text: One moment}}}, {call: {capability: shop, tool: refund, input: {amount: 30}}}]}
       - {agent: support, when: paid back in full, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Paid}}}]}
     expect:
       - called: {capability: shop, tool: refund, times: 1}

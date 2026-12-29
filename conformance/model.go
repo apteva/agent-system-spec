@@ -173,8 +173,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-// observe records what an agent sees and which tools it has. Without an agent
-// or tools, the call is a title, a summary or another helper call.
+// observe records what an agent sees and which tools it has. Without an agent,
+// the call is a title, a summary or another helper call.
 func (m *model) observe(in chatRequest) (agent string, p Prompt) {
 	for _, x := range in.Messages {
 		text := unescape(plain(x.Content))
@@ -188,7 +188,7 @@ func (m *model) observe(in chatRequest) (agent string, p Prompt) {
 	for _, x := range in.Tools {
 		p.Tools = append(p.Tools, x.Function.Name)
 	}
-	if agent == "" || len(p.Tools) == 0 {
+	if agent == "" {
 		m.note("a call without a script: agent %q, %d messages, %d tools", agent, len(in.Messages), len(p.Tools))
 		return "", p
 	}

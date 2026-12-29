@@ -78,7 +78,7 @@ agents:
 
 `conversation` on an event trigger names the field of the event that holds the value: text or a whole number.
 
-**Tool contracts.** A capability lists each tool with `description`, `input`, `output` and `read_only`. An agent gets exactly the listed tools, whatever else the connected server offers. A capability without `tools` gives access to everything that is connected, and nothing can be checked beforehand.
+**Tool contracts.** A capability lists each tool with `description`, `input`, `output` and `read_only`. An agent gets exactly the listed tools, whatever else the connected server offers. Without `input`, the connected server decides what a tool takes. List it for tools that matter, so that an agent knows it on every runtime. A capability without `tools` gives access to everything that is connected, and nothing can be checked beforehand.
 
 **Schemas** use this part of JSON Schema: `type`, `description`, `enum`, `properties`, `required`, `additionalProperties` (true or false), `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`. Each schema has exactly one `type`.
 
@@ -97,7 +97,7 @@ A runtime that claims a feature as `exact` MUST follow its rules.
 - **MSG-5** A runtime may deliver a message again after a crash, but an agent MUST NOT act on the same message twice. Within a conversation, messages between the same two agents arrive in order.
 - **MSG-6** If a message can never be delivered, for example because the agent was removed, the sender is told.
 - **MSG-7** Agents that keep sending each other messages MUST be stopped at some point, and the owner is asked whether to go on.
-- **MSG-8** An urgent message goes ahead of all that wait. An agent that works gets it after its current tool call at the latest, and an agent that waits for a decision gets it at once. What an agent sends because of it is urgent too. Everybody may send one. It gives no other right: contact rules, approvals and budgets still apply.
+- **MSG-8** An urgent message goes ahead of all that wait. An agent that works gets it after its current tool call at the latest, and an agent that waits for a decision gets it at once. Afterwards it goes on with its earlier work. What an agent sends because of it is urgent too. Everybody may send one. It gives no other right: contact rules, approvals and budgets still apply.
 - **MSG-9** A message that was not delivered before it expired is dropped. If an agent or a person sent it, they are told. Its work item is `cancelled`. An answer never expires.
 
 ### Conversations

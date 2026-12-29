@@ -50,8 +50,9 @@ type Driver struct {
 
 	// asked holds the call that may wait for a decision, for each agent and
 	// conversation.
-	mu    sync.Mutex
-	asked map[string]question
+	mu       sync.Mutex
+	asked    map[string]question
+	repeated map[string]bool // Requests whose decision an agent has seen.
 }
 
 // question is a call that may wait for a decision, and what the agent made it for.
@@ -101,7 +102,7 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if err := os.MkdirAll(filepath.Join(s.Dir, "home"), 0o700); err != nil {
 		return err
 	}
-	d.setup, d.token, d.asked, d.stopped = s, rand.Text(), map[string]question{}, map[string]bool{}
+	d.setup, d.token, d.asked, d.repeated, d.stopped = s, rand.Text(), map[string]question{}, map[string]bool{}, map[string]bool{}
 	d.base = "http://127.0.0.1:" + port + "/api"
 	d.client, d.people = browser(), map[string]*http.Client{}
 	d.command, d.port = command, port
@@ -619,7 +620,7 @@ func (d *Driver) decided(agent string, p conformance.Prompt) (next conformance.N
 	}
 	all := strings.Join(p.Messages, "\n")
 	ids := waits.FindAllStringSubmatch(all, -1)
-	if ids == nil {
+	if ids == nil || d.repeated[ids[len(ids)-1][1]] {
 		delete(d.asked, thread(agent, p))
 		return next, false
 	}
@@ -628,6 +629,7 @@ func (d *Driver) decided(agent string, p conformance.Prompt) (next conformance.N
 		if strings.Contains(body, ids[len(ids)-1][1]) && strings.Contains(body, `"decision"`) {
 			delete(d.asked, thread(agent, p))
 			q.call.Again = true
+			d.repeated[ids[len(ids)-1][1]] = true
 			return q.call, strings.Contains(body, `"approve"`)
 		}
 	}

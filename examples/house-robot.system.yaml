@@ -1,0 +1,27 @@
+# One agent, one robot. Safety limits belong in the robot itself. This file is about what the agent may decide.
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: House robot
+agents:
+  robot:
+    instructions: You are the robot of this house. People come before tasks. Speak briefly. Glass and knives need care.
+    capabilities: [voice, base, arm, camera]
+    permissions:
+      base: {ask: [open_front_door]}
+      arm: {ask: [use_stove], deny: [lift_person]}
+capabilities:
+  voice:
+    tools: {say: {}}
+    events: {command.heard: {payload: {type: object, properties: {text: {type: string}}}}}
+  base:
+    tools: {drive_to: {}, dock: {}, open_front_door: {}}
+    events: {battery.low: {}}
+  arm: {tools: {grasp: {}, release: {}, use_stove: {}, lift_person: {}}}
+  camera:
+    tools: {look: {read_only: true}}
+    events: {person.fell: {}}
+triggers:
+  command: {agent: robot, event: {capability: voice, names: [command.heard]}, expires: 2m, message: Somebody spoke to you.}
+  battery: {agent: robot, event: {capability: base, names: [battery.low]}, message: Finish safely and go to the dock.}
+  fall: {agent: robot, event: {capability: camera, names: [person.fell]}, urgent: true, title: Person fell, message: Ask if they are well. Tell the owner now.}
+  tidy: {agent: robot, schedule: {every: day, at: "10:00", timezone: Europe/Paris}, title: Tidy up, expires: 3h, message: Tidy the living room.}

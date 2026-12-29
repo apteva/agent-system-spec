@@ -308,9 +308,12 @@ func Run(ctx context.Context, d Driver, c Case, o Options) (res Result) {
 	return
 }
 
-// personal reports whether only groups use a capability. Each of their agents
-// then gets a connection of its own.
+// personal reports whether only groups use a capability that has events, such as
+// the battery of a drone. Each of their agents then gets a connection of its own.
 func personal(sys spec.System, capability string) bool {
+	if len(sys.Capabilities[capability].Events) == 0 {
+		return false
+	}
 	used := false
 	for _, a := range sys.Agents {
 		if slices.Contains(a.Capabilities, capability) {
@@ -385,15 +388,22 @@ func (r *run) step(s spec.Step) error {
 	if err := r.wait(spec.Check{Held: name}); err != nil {
 		return err
 	}
-	held, err := r.d.Held(r.ctx)
-	if err != nil {
-		return err
+	// The same tool can wait in another conversation already.
+	for {
+		held, err := r.d.Held(r.ctx)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(held, func(h Held) bool { return h.Tool == name && (s.In == "" || h.Conversation == s.In) })
+		if i >= 0 {
+			return allowed(s, r.d.Decide(r.ctx, cmp.Or(s.As, spec.Owner), held[i], s.Approve != ""))
+		}
+		select {
+		case <-r.ctx.Done():
+			return fmt.Errorf("%s does not wait in %s", name, cmp.Or(s.In, "any conversation"))
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
-	i := slices.IndexFunc(held, func(h Held) bool { return h.Tool == name && (s.In == "" || h.Conversation == s.In) })
-	if i < 0 {
-		return fmt.Errorf("%s no longer waits", name)
-	}
-	return allowed(s, r.d.Decide(r.ctx, cmp.Or(s.As, spec.Owner), held[i], s.Approve != ""))
 }
 
 // allowed turns an error into a success if the runtime had to refuse the step.

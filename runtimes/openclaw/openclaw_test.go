@@ -1,6 +1,7 @@
 package openclaw
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -18,6 +19,8 @@ func TestCron(t *testing.T) {
 		{spec.Schedule{Every: "week", On: []string{"sunday", "monday"}, At: "18:30"}, []string{"30 18 * * 1,0"}, "UTC"},
 		{spec.Schedule{Every: "month", Day: 28, At: "00:00"}, []string{"0 0 28 * *"}, "UTC"},
 		{spec.Schedule{Every: "day", At: "09:05", Timezone: "Europe/Paris"}, []string{"5 9 * * *"}, "Europe/Paris"},
+		{spec.Schedule{Every: "1m"}, []string{"*/1 * * * *"}, "UTC"},
+		{spec.Schedule{Every: "15m"}, []string{"*/15 * * * *"}, "UTC"},
 		// No hour comes twice in UTC.
 		{spec.Schedule{Every: "hour", At: "00:07", Timezone: "Europe/Paris"}, []string{"7 * * * *"}, "UTC"},
 		{spec.Schedule{Every: "hour", At: "00:07", Timezone: "Asia/Kolkata"}, []string{"37 * * * *"}, "UTC"},
@@ -32,5 +35,37 @@ func TestCron(t *testing.T) {
 		if got, zone := cron(c.s); !slices.Equal(got, c.want) || zone != c.zone {
 			t.Errorf("%v: %v %s instead of %v %s", c.s, got, zone, c.want, c.zone)
 		}
+	}
+}
+
+// OpenClaw refuses to run an agent whose list of tools names none that exists.
+func TestToolsOfAnAgent(t *testing.T) {
+	sys, err := spec.Parse([]byte(`apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Team
+agents:
+  lead: {instructions: Lead., communication: {request: [desk], delegate: [desk]}}
+  desk: {instructions: Work.}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := compose(sys, spec.Local{Models: map[string]spec.Model{"default": {Provider: "example", Model: "example"}}}, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents struct {
+			Entries map[string]struct {
+				Tools struct{ Allow, Deny []string }
+			}
+		}
+	}
+	if err := json.Unmarshal(out["openclaw.json"], &config); err != nil {
+		t.Fatal(err)
+	}
+	lead, desk := config.Agents.Entries["lead"].Tools, config.Agents.Entries["desk"].Tools
+	if !slices.Equal(lead.Allow, []string{"ask", "cancel", "hand_over"}) || desk.Allow != nil || !slices.Equal(desk.Deny, []string{"*"}) {
+		t.Errorf("lead %v, desk %v", lead, desk)
 	}
 }

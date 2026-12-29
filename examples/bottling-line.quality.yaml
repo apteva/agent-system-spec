@@ -1,0 +1,35 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  stop:
+    description: The operator clears the jam and starts the machine again. The chemist cannot do it for them.
+    within: 150s
+    steps:
+      - event: {capability: filling, name: machine.stopped, payload: {code: E17}}
+      - await: {asked: {agent: line, contains: Is the belt free, person: "@operator"}}
+      - answer: {to: line, message: I took out a bottle.}
+        as: "@operator"
+      - approve: start
+        as: "@chemist"
+        refused: true
+      - approve: start
+        as: "@operator"
+    tools: {filling: {start: [{returns: {note: the machine runs}}]}}
+    script:
+      - {agent: line, when: Find the cause, do: [{call: {capability: filling, tool: read_state}}, {request: {to: "@operator", message: "Is the belt free?"}}]}
+      - {agent: line, when: I took out a bottle, do: [{call: {capability: filling, tool: start}}]}
+      - {agent: line, when: the machine runs, do: [{reply: {to: Find the cause, message: A bottle was stuck.}}]}
+    expect:
+      - called: {capability: filling, tool: start, times: 1}
+      - work: {agent: line, title: Machine stopped, status: done}
+  sample:
+    description: Bad numbers stop the batch, and the chemist hears of it.
+    steps: [{trigger: sample}]
+    tools: {laboratory: {measure_sample: [{returns: {sugar: 14}}]}}
+    script:
+      - {agent: quality, when: Test one sample, do: [{call: {capability: laboratory, tool: measure_sample}}]}
+      - {agent: quality, when: sugar, do: [{call: {capability: laboratory, tool: stop_batch}}, {send: {to: "@chemist", message: Too much sugar.}}, {reply: {to: Test one sample, message: The batch is stopped.}}]}
+    expect:
+      - called: {capability: laboratory, tool: stop_batch, times: 1}
+      - answered: {agent: quality, contains: Too much sugar, person: "@chemist"}
+      - work: {agent: quality, title: Sample, status: done}

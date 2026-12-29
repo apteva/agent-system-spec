@@ -1,0 +1,24 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Team
+entry: lead
+agents:
+  lead:
+    instructions: You lead the team.
+    communication: {delegate: [builder, tester]}
+    capabilities: [plan]
+  builder:
+    instructions: You build things. Others paint them for you.
+    communication: {delegate: [painter]}
+    capabilities: [workshop]
+  painter:
+    instructions: You paint things.
+    capabilities: [paint]
+  tester:
+    instructions: You test things.
+    capabilities: [scale]
+capabilities:
+  plan: {tools: {read_plan: {read_only: true}}}
+  workshop: {tools: {build: {}}}
+  paint: {tools: {spray: {}}}
+  scale: {tools: {weigh: {read_only: true}}}

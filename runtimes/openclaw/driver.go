@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +43,7 @@ type Driver struct {
 	answers chan answer
 	next    int
 	port    int
-	// before is what the guard saw before the last restart. It forgets that.
+	// before is what agents said before the last restart. The guard forgets that.
 	before state
 }
 
@@ -109,8 +110,10 @@ func (d *Driver) launch(ctx context.Context) error {
 			}
 			for k, t := range d.setup.System.Triggers {
 				if t.Schedule != nil {
-					if _, err := d.job(ctx, k); err != nil {
-						return err
+					for _, agent := range d.team(t.Agent) {
+						if _, err := d.job(ctx, k, agent); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -200,15 +203,18 @@ func (d *Driver) http(ctx context.Context, method, path string, in, out any, hea
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode >= 300 {
 		return fmt.Errorf("%s: %s %.300s", path, res.Status, raw)
+	}
+	if out == nil {
+		return nil
 	}
 	return json.Unmarshal(raw, out)
 }
 
 type state struct {
-	Said []struct{ Agent, Text string }
-	Work []struct{ Run, Agent, Title, Status, Text string }
+	Said []struct{ Agent, Text, Conversation string }
+	Work []struct{ Agent, Title, Status, Text string }
 	Runs map[string]int
 }
 
@@ -216,7 +222,7 @@ func (d *Driver) state(ctx context.Context) (s state, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = d.http(ctx, http.MethodGet, "/agent-system-guard/state", nil, &s, nil)
-	s.Said, s.Work = slices.Concat(d.before.Said, s.Said), slices.Concat(d.before.Work, s.Work)
+	s.Said = slices.Concat(d.before.Said, s.Said)
 	return s, err
 }
 
@@ -298,24 +304,55 @@ func (d *Driver) receive(ctx context.Context, id string, out any) error {
 	}
 }
 
-// Send starts a turn in the main chat of the agent and does not wait for it.
-func (d *Driver) Send(_ context.Context, agent, text string) error {
+// session is where an agent keeps a conversation. The guard names them the same.
+func session(agent, conversation string) string {
+	if conversation == "" {
+		return "agent:" + agent + ":main"
+	}
+	return fmt.Sprintf("agent:%s:c-%x", agent, conversation)
+}
+
+func conversationOf(key string) string {
+	if _, code, ok := strings.Cut(key, ":c-"); ok {
+		b, _ := hex.DecodeString(code)
+		return string(b)
+	}
+	return ""
+}
+
+// team is a group, or the one agent.
+func (d *Driver) team(agent string) []string {
+	if g, ok := d.setup.System.Groups[agent]; ok {
+		return g.Members
+	}
+	return []string{agent}
+}
+
+// Send starts a turn in a chat of the agent and does not wait for it.
+func (d *Driver) Send(_ context.Context, m spec.Message) error {
 	go func() {
 		var out any
-		_ = d.http(d.ctx, http.MethodPost, "/v1/chat/completions", map[string]any{"model": "openclaw/" + agent, "messages": []any{map[string]any{"role": "user", "content": text}}},
-			&out, map[string]string{"x-openclaw-session-key": "agent:" + agent + ":main"})
+		_ = d.http(d.ctx, http.MethodPost, "/v1/chat/completions", map[string]any{"model": "openclaw/" + m.To, "messages": []any{map[string]any{"role": "user", "content": m.Message}}},
+			&out, map[string]string{"x-openclaw-session-key": session(m.To, m.Conversation)})
 	}()
 	return nil
 }
-func (d *Driver) Answer(ctx context.Context, agent, text string) error {
-	return d.Send(ctx, agent, text)
+func (d *Driver) Answer(ctx context.Context, as string, m spec.Message) error {
+	if as != spec.Owner {
+		return conformance.ErrUnsupported
+	}
+	return d.Send(ctx, m)
 }
 
 func (d *Driver) Stop(context.Context, string) error  { return conformance.ErrUnsupported }
 func (d *Driver) Start(context.Context, string) error { return conformance.ErrUnsupported }
 
 // job finds the job of a schedule. The guard adds the jobs while OpenClaw starts.
-func (d *Driver) job(ctx context.Context, name string) (string, error) {
+func (d *Driver) job(ctx context.Context, name, agent string) (string, error) {
+	key := "agent-system:" + name + ":0"
+	if agent != d.setup.System.Triggers[name].Agent {
+		key += ":" + agent
+	}
 	for {
 		var list struct {
 			Jobs []struct{ ID, DeclarationKey string }
@@ -324,7 +361,7 @@ func (d *Driver) job(ctx context.Context, name string) (string, error) {
 			return "", err
 		}
 		for _, j := range list.Jobs {
-			if strings.HasPrefix(j.DeclarationKey, "agent-system:"+name+":") {
+			if j.DeclarationKey == key {
 				return j.ID, nil
 			}
 		}
@@ -343,10 +380,19 @@ func wait(ctx context.Context, name string) error {
 	}
 }
 
-// Trigger runs the job of a schedule now, and returns once the run has started
-// or was skipped.
+// Trigger runs the jobs of a schedule now, and returns once the runs have
+// started or were skipped. Each agent of a group has a job of its own.
 func (d *Driver) Trigger(ctx context.Context, name string) error {
-	id, err := d.job(ctx, name)
+	for _, agent := range d.team(d.setup.System.Triggers[name].Agent) {
+		if err := d.trigger(ctx, name, agent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Driver) trigger(ctx context.Context, name, agent string) error {
+	id, err := d.job(ctx, name, agent)
 	if err != nil {
 		return err
 	}
@@ -370,7 +416,7 @@ func (d *Driver) Trigger(ctx context.Context, name string) error {
 		// The job still runs. Skip this time if its work is open. Otherwise
 		// OpenClaw is only finishing the run before.
 		for _, x := range s.Work {
-			if trigger.Title != "" && x.Agent == trigger.Agent && x.Title == trigger.Title && x.Status == "working" {
+			if trigger.Title != "" && x.Agent == agent && x.Title == trigger.Title && x.Status == "working" {
 				return nil
 			}
 		}
@@ -387,13 +433,15 @@ func (d *Driver) Trigger(ctx context.Context, name string) error {
 		}
 	}
 }
-func (d *Driver) Event(context.Context, spec.NewEvent) error {
-	return conformance.ErrUnsupported
+
+// Event calls the address that the guard has for a service.
+func (d *Driver) Event(ctx context.Context, e spec.NewEvent) error {
+	return d.http(ctx, http.MethodPost, "/agent-system-guard/event", e, nil, nil)
 }
 
 type approval struct {
 	ID      string
-	Request struct{ ToolName, AgentID, Title string }
+	Request struct{ ToolName, AgentID, Title, SessionKey string }
 }
 
 func (d *Driver) approvals(ctx context.Context) (list []approval, err error) {
@@ -408,16 +456,21 @@ func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 	}
 	var out []conformance.Held
 	for _, x := range list {
-		capability, native, _ := strings.Cut(x.Request.ToolName, "__")
-		for name := range d.setup.System.Capabilities[capability].Tools {
-			if d.setup.Local.ToolName(capability, name) == native {
-				out = append(out, conformance.Held{ID: x.ID, Agent: x.Request.AgentID, Tool: name})
+		server, native, _ := strings.Cut(x.Request.ToolName, "__")
+		for k, c := range d.setup.System.Capabilities {
+			for name := range c.Tools {
+				if serverName(d.setup.System, d.setup.Local, x.Request.AgentID, k) == server && d.setup.Local.ToolName(k, name) == native {
+					out = append(out, conformance.Held{ID: x.ID, Agent: x.Request.AgentID, Tool: name, Conversation: conversationOf(x.Request.SessionKey)})
+				}
 			}
 		}
 	}
 	return out, nil
 }
-func (d *Driver) Decide(ctx context.Context, h conformance.Held, allow bool) error {
+func (d *Driver) Decide(ctx context.Context, as string, h conformance.Held, allow bool) error {
+	if as != spec.Owner {
+		return conformance.ErrUnsupported
+	}
 	return d.call(ctx, "plugin.approval.resolve", map[string]any{"id": h.ID, "decision": map[bool]string{true: "allow-once", false: "deny"}[allow]}, nil)
 }
 
@@ -425,17 +478,7 @@ func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
 	s, err := d.state(ctx)
 	var out []conformance.Said
 	for _, x := range s.Said {
-		out = append(out, conformance.Said{Agent: x.Agent, Text: x.Text, Question: strings.HasSuffix(strings.TrimSpace(x.Text), "?")})
-	}
-	if err != nil {
-		return out, err
-	}
-	// The guard asks about very many messages with a held call.
-	list, err := d.approvals(ctx)
-	for _, x := range list {
-		if strings.HasPrefix(x.Request.ToolName, "sessions_") {
-			out = append(out, conformance.Said{Agent: x.Request.AgentID, Text: x.Request.Title, Question: true})
-		}
+		out = append(out, conformance.Said{Agent: x.Agent, Text: x.Text, Person: spec.Owner, Conversation: x.Conversation, Question: strings.HasSuffix(strings.TrimSpace(x.Text), "?")})
 	}
 	return out, err
 }
@@ -454,7 +497,7 @@ func (d *Driver) Work(ctx context.Context) ([]conformance.Work, error) {
 	return out, err
 }
 
-func (d *Driver) Native(_ string, a spec.Action, _ conformance.Prompt) (conformance.Native, error) {
+func (d *Driver) Native(agent string, a spec.Action, _ conformance.Prompt) (conformance.Native, error) {
 	n := conformance.Native{}
 	owner := func(m *spec.Outgoing) bool {
 		if m.To == spec.Owner {
@@ -462,7 +505,14 @@ func (d *Driver) Native(_ string, a spec.Action, _ conformance.Prompt) (conforma
 		}
 		return m.To == spec.Owner
 	}
+	for _, m := range []*spec.Outgoing{a.Send, a.Request, a.Delegate} {
+		if m != nil && m.Expires != "" {
+			return n, conformance.ErrUnsupported // The tools of the guard cannot say so.
+		}
+	}
 	switch {
+	case a.Add != nil, a.Drop != "":
+		return n, conformance.ErrUnsupported
 	case a.Reply != nil:
 		n.Text = a.Reply.Message
 		if a.Reply.Failed {
@@ -473,28 +523,18 @@ func (d *Driver) Native(_ string, a spec.Action, _ conformance.Prompt) (conforma
 			n.Text += "\n\n```json\n" + string(b) + "\n```"
 		}
 	case a.Send != nil && !owner(a.Send):
-		n.Tool, n.Args = "sessions_send", map[string]any{"sessionKey": "agent:" + a.Send.To + ":main", "message": a.Send.Message, "timeoutSeconds": 0}
+		n.Tool, n.Args = "send_message", map[string]any{"to": a.Send.To, "message": a.Send.Message, "urgent": a.Send.Urgent}
 	case a.Request != nil && !owner(a.Request):
-		n.Tool, n.Args = "sessions_spawn", map[string]any{"agentId": a.Request.To, "task": a.Request.Message}
+		n.Tool, n.Args = "ask", map[string]any{"to": a.Request.To, "message": a.Request.Message, "urgent": a.Request.Urgent}
 	case a.Delegate != nil:
-		n.Tool, n.Args = "sessions_spawn", map[string]any{"agentId": a.Delegate.To, "task": a.Delegate.Message, "label": a.Delegate.Title}
+		n.Tool, n.Args = "hand_over", map[string]any{"to": a.Delegate.To, "title": a.Delegate.Title, "message": a.Delegate.Message, "urgent": a.Delegate.Urgent}
 	case a.Cancel != "":
-		s, err := d.state(d.ctx)
-		if err != nil {
-			return n, err
-		}
-		for _, x := range s.Work {
-			if x.Title == a.Cancel {
-				n.Tool, n.Args = "subagents", map[string]any{"action": "cancel", "runId": x.Run}
-				return n, nil
-			}
-		}
-		return n, fmt.Errorf("no work %q", a.Cancel)
+		n.Tool, n.Args = "cancel", map[string]any{"work": a.Cancel}
 	case a.AsOwner != nil:
 		// No tool answers for the owner. A message to the chat comes closest.
-		n.Tool, n.Args = "sessions_send", map[string]any{"sessionKey": "agent:" + a.AsOwner.To + ":main", "message": a.AsOwner.Message, "timeoutSeconds": 0}
+		n.Tool, n.Args = "send_message", map[string]any{"to": a.AsOwner.To, "message": a.AsOwner.Message}
 	case a.Call != nil:
-		n.Tool, n.Args = a.Call.Capability+"__"+d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool), a.Call.Input
+		n.Tool, n.Args = serverName(d.setup.System, d.setup.Local, agent, a.Call.Capability)+"__"+d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool), a.Call.Input
 	}
 	return n, nil
 }

@@ -1,0 +1,12 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Local
+models:
+  default: {provider: openai-compatible, model: example-model, url: "https://example.com/v1", key_env: MODEL_KEY}
+capabilities:
+  plan: {mcp: {url: "http://plan.local/mcp"}}
+  filling: {mcp: {url: "http://filler.local/mcp"}}
+  packing: {mcp: {url: "http://packer.local/mcp"}}
+  laboratory: {mcp: {url: "http://laboratory.local/mcp"}}
+# The operator is missing here, so the owner is asked instead.
+people:
+  chemist: {native: {email: chemist@example.org}}

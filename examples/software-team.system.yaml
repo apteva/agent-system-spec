@@ -1,0 +1,18 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Software team
+entry: coder
+agents:
+  coder:
+    instructions: Write the smallest change that works, with a test. Release only what the reviewer accepted.
+    communication: {delegate: [reviewer]}
+    capabilities: [repository, release]
+    permissions: {repository: {deny: [push_main]}, release: {ask: [deploy]}}
+  reviewer:
+    instructions: Look for bugs, not for taste. Run the tests yourself.
+    capabilities: [repository]
+    permissions: {repository: {default: deny, allow: [read_file, run_tests]}}
+    result: {type: object, properties: {accepted: {type: boolean}, problems: {type: array, items: {type: string}}}, required: [accepted]}
+capabilities:
+  repository: {tools: {read_file: {read_only: true}, write_file: {}, run_tests: {}, push_branch: {}, push_main: {}}}
+  release: {tools: {deploy: {}, roll_back: {}}}

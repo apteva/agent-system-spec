@@ -229,7 +229,8 @@ func integration(sys spec.System, l spec.Local, k string) (obj, error) {
 	tools := []obj{}
 	for _, name := range slices.Sorted(maps.Keys(c.Tools)) {
 		x := c.Tools[name]
-		var in any = obj{"type": "object", "properties": obj{}}
+		// Without inputs in the file, the server of the tool decides about them.
+		var in any = obj{"type": "object", "properties": obj{}, "additionalProperties": true}
 		if x.Input != nil {
 			in = x.Input
 		}

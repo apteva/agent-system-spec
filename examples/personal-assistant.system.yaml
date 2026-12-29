@@ -1,0 +1,18 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Personal assistant
+agents:
+  assistant:
+    instructions: Protect my time. Tell me only what matters today. Write mail in my tone. I prefer trains.
+    capabilities: [calendar, mailbox, booking, health]
+    permissions:
+      calendar: {ask: [invite_people]}
+      mailbox: {ask: [send_mail], deny: [delete_mail]}
+      booking: {ask: [book]}
+capabilities:
+  calendar: {tools: {list_events: {read_only: true}, add_event: {}, invite_people: {}}}
+  mailbox: {tools: {read_mail: {read_only: true}, save_draft: {}, send_mail: {}, delete_mail: {}}}
+  booking: {tools: {search_trips: {read_only: true}, book: {}}}
+  health: {tools: {read_sleep: {read_only: true}}}
+triggers:
+  morning: {agent: assistant, schedule: {every: day, at: "07:15", timezone: Europe/Paris}, message: Give me my day in five lines.}
