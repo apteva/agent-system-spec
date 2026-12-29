@@ -18,7 +18,7 @@ features:
   results: {level: approximate, note: "Wrong data goes back to the agent a few times. After that the requester sees it as failed work."}
   loop_limit: {level: exact, note: "200 messages of one agent in an hour. More of them wait until the owner types /allow-messages and the name of the agent. A restart of OpenClaw begins a new count and drops what waits."}
   events: {level: exact, note: "The plugin has the address POST /agent-system-guard/event for them. Events that come while OpenClaw is off are lost."}
-  conversations: {level: approximate, note: "Each conversation is a session of its own. An agent that gets a request or work starts with an empty history every time."}
+  conversations: {level: exact, note: "Each conversation is a session of its own, for messages, requests and work. The memory of OpenClaw is off, because all conversations of an agent would share it. If the owner types /new or sets up session resets, the history begins anew."}
   count: {level: exact}
   urgent: {level: approximate, note: "An agent that works gets an urgent message after its current tool call. One that waits for a decision gets it after that."}
   expires: {level: approximate, note: "Messages arrive at once, so none gets old while OpenClaw runs. A schedule that it missed while it was off still comes."}

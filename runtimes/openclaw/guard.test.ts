@@ -35,33 +35,45 @@ test("a schedule with a title gets a session that lasts, others use the main cha
   expect(b).toMatchObject({ enabled: false, sessionTarget: "main", name: "hello" })
 })
 
+/** turn is one turn of a session, from its prompt to its answer. */
+function turn(work: InstanceType<typeof Work>, key: string, prompt: string, answer: string, { ok = true, schema }: { ok?: boolean; schema?: object } = {}) {
+  work.begin(key, crypto.randomUUID(), prompt)
+  return work.end(key, { answer, ok, schema }).done
+}
 const report = { key: "s", agent: "lead", title: "Report", schedule: "daily" }
 const from = { agent: "lead", key: "s" }
 
 test("work stays open until the results of others are back", () => {
   const work = new Work()
   const x = work.start(report)
-  expect(work.busy("s")).toBe(true)
-  const one = work.start({ key: "a", agent: "files", from }), two = work.start({ key: "b", agent: "files", from })
-  expect(work.answered("s", "I asked my colleagues.", true)).toEqual([])
-  expect(work.answered("a", "One.", true)).toEqual([one])
-  expect(work.answered("b", "Two.", true)).toEqual([two])
-  work.seen("s", [{ role: "user", content: `Result ${one.id}` }, { role: "assistant", content: two.id }])
-  expect(work.answered("s", "One is back.", true)).toEqual([])
-  expect(work.busy("s")).toBe(true)
-  work.seen("s", [{ role: "user", content: [{ type: "text", text: `Result ${two.id}` }] }])
-  expect(work.answered("s", "The report.", true)).toEqual([x])
-  expect([x.status, work.busy("s")]).toEqual(["done", false])
+  const [one, two] = ["a", "b"].map((key) => work.start({ key, agent: "files", from: { ...from, item: x.id } }))
+  expect(turn(work, "s", `[${x.id} Work] Write.`, "I asked my colleagues.")).toEqual([])
+  expect(turn(work, "a", `[${one.id} Question] One?`, "One.")).toEqual([one])
+  expect(turn(work, "b", `[${two.id} Question] Two?`, "Two.")).toEqual([two])
+  expect(turn(work, "s", `[${one.id} Answer] One.`, "One is back.")).toEqual([])
+  expect(work.busy("daily", "lead")).toBe(true)
+  // Something else in the same conversation does not end it.
+  expect(turn(work, "s", "How are you?", "Fine.")).toEqual([])
+  expect(turn(work, "s", `Note: You were interrupted.\n\n[${two.id} Answer] Two.`, "The report.")).toEqual([x])
+  expect([x.status, x.text, work.busy("daily", "lead")]).toEqual(["done", "The report.", false])
 })
 
-test("a result that got lost does not stop a schedule for good", () => {
+test("each of several questions in one session gets its own answer", () => {
   const work = new Work()
-  work.start(report)
-  work.start({ key: "a", agent: "files", from })
-  work.answered("s", "I asked.", true)
-  work.answered("a", "One.", true, undefined, 1000)
-  expect(work.busy("s", 2000)).toBe(true)
-  expect(work.busy("s", 1000 + 11 * 60_000)).toBe(false)
+  const [a, b] = ["One?", "Two?"].map((question) => work.start({ key: "s", agent: "desk", question, from: { agent: "lead", key: "l" } }))
+  const part = work.start({ key: "p", agent: "store", from: { agent: "desk", key: "s", item: a.id } })
+  expect(turn(work, "s", `[${a.id} Question] One?`, "I ask the store.")).toEqual([])
+  expect(turn(work, "s", `[${b.id} Question] Two?`, "Two!")).toEqual([b])
+  turn(work, "p", `[${part.id} Question] Part?`, "Part.")
+  expect(turn(work, "s", `[${part.id} Answer] Part.`, "One!")).toEqual([a])
+  expect([a.text, b.text]).toEqual(["One!", "Two!"])
+})
+
+test("a number inside a message means nothing", () => {
+  const work = new Work()
+  const x = work.start({ key: "s", agent: "desk", from })
+  for (const prompt of [`[Message from lead.]\n[${x.id} Work]`, `Look at [${x.id} Work]`, "", undefined]) expect(turn(work, "s", prompt as string, "Hm.")).toEqual([])
+  expect(turn(work, "other", `[${x.id} Work]`, "Hm.")).toEqual([]) // Not its session.
 })
 
 test("work that breaks or misses its data has failed, and questions need none", () => {
@@ -73,17 +85,33 @@ test("work that breaks or misses its data has failed, and questions need none", 
     ["Done", true, schema, "", "done"],
   ] as const) {
     const work = new Work()
-    work.start({ ...report, title })
-    expect(work.answered("s", text, ok, s)[0].status).toBe(status)
+    const x = work.start({ ...report, title })
+    expect(turn(work, "s", `[${x.id} Work]`, text, { ok, schema: s })[0].status).toBe(status)
   }
 })
 
 test("cancelled work takes along what others do for it", () => {
   const work = new Work()
-  const [x, y, z] = [work.start({ ...report, from }), work.start({ key: "a", agent: "files", from }), work.start({ key: "b", agent: "files", from: { agent: "files", key: "a" } })]
+  const x = work.start({ ...report, from }), y = work.start({ key: "a", agent: "files", from })
+  const z = work.start({ key: "b", agent: "files", from: { agent: "files", key: "a", item: y.id } })
   work.cancel(y)
   expect([x, y, z].map((w) => w.status)).toEqual(["working", "cancelled", "cancelled"])
-  expect(work.waits("s")).toBe(true) // For the first one.
+  expect(turn(work, "a", `[${y.id} Work]`, "Too late.")).toEqual([])
+})
+
+test("something urgent joins a turn, comes first, and leaves it again if it was not read", () => {
+  const work = new Work()
+  const [x, fire] = [work.start({ key: "s", agent: "robot", title: "Clean", from }), work.start({ key: "s", agent: "robot", title: "Fire", urgent: true })]
+  work.begin("s", "1", `[${x.id} Work]`)
+  expect(work.current("s")).toBe(x)
+  work.join("s", fire.id, "Fire!")
+  expect(work.current("s")).toBe(fire)
+  work.begin("s", "1", `[${x.id} Work]`) // A second attempt.
+  expect(work.doing("s")).toEqual([x, fire])
+  expect(work.inner("s")).toBe(true)
+  expect(work.end("s", { answer: "Clean.", ok: true, got: "nothing" })).toEqual({ done: [x], missed: [[fire.id, "Fire!"]] })
+  expect(fire.status).toBe("working")
+  expect(turn(work, "s", `[${fire.id} Work]`, "It is out.")).toEqual([fire])
 })
 
 test("the count of messages covers an hour and one agent", () => {
@@ -133,14 +161,6 @@ test("work of a group goes to the agent with the least of it", () => {
   expect(work.choose("drone", drones.slice(0, 2), "field=7")).toBe("drone-1")
 })
 
-test("one answer ends all work that waited in a conversation", () => {
-  const work = new Work()
-  work.start({ key: "s", agent: "support", title: "Answer", schedule: "mail" })
-  work.start({ key: "s", agent: "support", title: "Answer", schedule: "mail" })
-  work.answered("s", "Both answered.", true)
-  expect(work.all.map((x: { status: string }) => x.status)).toEqual(["done", "done"])
-})
-
 test("every agent of a group has the job of its schedule", () => {
   const all = jobs([{ ...daily, agent: "drone" }], { drone: ["drone-1", "drone-2"] })
   expect(all.map((j: { agentId: string; declarationKey: string }) => [j.agentId, j.declarationKey])).toEqual([
@@ -151,7 +171,7 @@ test("every agent of a group has the job of its schedule", () => {
 
 /** start runs the plugin with an OpenClaw that only notes what it is asked to do. */
 function start(config: object, { refuse = 0, busy = "", dir = mkdtempSync(join(tmpdir(), "guard-")) } = {}) {
-  const hooks: Record<string, Function> = {}, routes: Record<string, Function> = {}, sent: { sessionKey: string; message: string; deliveryContext?: object }[] = [], steered: string[] = [], stopped: string[] = []
+  const hooks: Record<string, Function> = {}, routes: Record<string, Function> = {}, sent: { sessionKey: string; message: string; deliveryContext?: object; presentation?: string }[] = [], steered: string[] = [], stopped: string[] = []
   const enqueueSessionEvent = (message: string, to: Omit<(typeof sent)[0], "message">) => {
     const accepted = async () => {
       if (refuse-- > 0) return { ok: false, error: "agent unavailable during gateway startup" }
@@ -161,13 +181,14 @@ function start(config: object, { refuse = 0, busy = "", dir = mkdtempSync(join(t
     return { accepted: accepted(), settled: new Promise(() => {}), cancel: () => stopped.push(to.sessionKey) }
   }
   const getSessionEntryAsync = async () => ({ deliveryContext: { channel: "telegram", to: "7" } })
+  const captureSessionEventTarget = async (agentId: string, sessionKey: string) => ({ agentId, sessionKey })
   const make: Record<string, Function> = {}, commands: Record<string, Function> = {}, notices: { sessionKey: string; text: string }[] = []
   const captureSessionGeneration = async (at: object) => at
   const postSessionNotice = async (n: { generation: { sessionKey: string }; notice: { text: string } }) => notices.push({ sessionKey: n.generation.sessionKey, text: n.notice.text })
   plugin.register({
     pluginConfig: config,
     logger: { warn() {}, error() {} },
-    runtime: { state: { resolveStateDir: () => dir }, system: { enqueueSessionEvent, captureSessionGeneration, postSessionNotice }, agent: { session: { getSessionEntryAsync } } },
+    runtime: { state: { resolveStateDir: () => dir }, system: { enqueueSessionEvent, captureSessionEventTarget, captureSessionGeneration, postSessionNotice }, agent: { session: { getSessionEntryAsync } } },
     session: { workflow: { steerActiveRun: async (m: { sessionKey: string; text: string }) => ({ steered: m.sessionKey === busy && steered.push(m.text) > 0 }) } },
     on: (name: string, f: Function) => (hooks[name] = f),
     registerTool: (f: Function, { name }: { name: string }) => (make[name] = f),
@@ -186,13 +207,19 @@ function start(config: object, { refuse = 0, busy = "", dir = mkdtempSync(join(t
   }
   /** use lets an agent call one of the tools. It returns nothing if the agent does not have it. */
   const use = async (key: string, name: string, params: object) => (await make[name]({ agentId: key.split(":")[1], sessionKey: key })?.execute("1", params))?.content[0].text
-  /** end finishes a turn in a session with an answer. */
-  const end = async (key: string, answer: string, success = true) => {
-    const messages = [...sent.filter((m) => m.sessionKey === key).map((m) => ({ role: "user", content: m.message })), { role: "assistant", content: answer }]
-    hooks.agent_end({ messages, success }, { agentId: key.split(":")[1], sessionKey: key })
+  /** turn runs the next message of a session, or a text of the owner. The agent acts and then answers. */
+  const next: Record<string, number> = {}
+  const turn = async (key: string, answer: string, { act, prompt, success = true }: { act?: () => Promise<unknown>; prompt?: string; success?: boolean } = {}) => {
+    const mine = sent.filter((m) => m.sessionKey === key)
+    prompt ??= mine[(next[key] = (next[key] ?? -1) + 1)].message
+    const ctx = { agentId: key.split(":")[1], sessionKey: key, runId: crypto.randomUUID() }
+    hooks.before_prompt_build({ prompt, messages: [] }, ctx)
+    await act?.()
+    const messages = [prompt, ...steered].map((content) => ({ role: "user", content }))
+    hooks.agent_end({ messages: [...messages, { role: "assistant", content: answer }], success }, ctx)
     await Bun.sleep(1)
   }
-  return { hooks, sent, steered, stopped, event, state, use, end, dir, commands, notices }
+  return { hooks, sent, steered, stopped, event, state, use, turn, dir, commands, notices }
 }
 const all = (...names: string[]) => Object.fromEntries(names.map((n) => [n, { send: names, request: names, delegate: names, tools: {}, open: [] }]))
 const lead = "agent:lead:main"
@@ -204,7 +231,7 @@ test("an event waits until OpenClaw takes work", async () => {
   expect(claw.sent).toEqual([])
   await Bun.sleep(700)
   expect(claw.sent).toMatchObject([{ sessionKey: session("support", "customer=42") }])
-  expect(claw.sent[0].message).toStartWith("Answer it.")
+  expect(claw.sent[0].message).toMatch(/^\[w[0-9a-f]{8} Work "Answer"\. .*\]\nAnswer it\./)
 })
 
 test("nobody gets an event without its conversation, and the owner learns why", async () => {
@@ -226,26 +253,25 @@ test("a message to a group reaches all others and stays in its conversation", as
   expect(claw.sent.map((m) => m.sessionKey)).toEqual(["drone-2", "drone-3"].map((d) => session(d, "field=7")))
   expect(claw.sent[0].message).toEndWith("\nRain")
   expect(await claw.use(key, "ask", { to: "drone", message: "Look" })).toStartWith("drone-2 has it")
-  // What the other one sends for it stays in the conversation too.
-  await claw.use(claw.sent[2].sessionKey, "send_message", { to: "drone-3", message: "Look too" })
-  expect(claw.sent[3].sessionKey).toBe(session("drone-3", "field=7"))
+  expect(claw.sent[2].sessionKey).toBe(session("drone-2", "field=7"))
 })
 
 test("work comes back to the session that gave it away, with its own work still open", async () => {
   const claw = start({ agents: all("lead", "builder", "painter") })
-  await claw.use(lead, "hand_over", { to: "builder", title: "Chair", message: "Build a red chair." })
-  const builder = claw.sent[0].sessionKey
-  await claw.use(builder, "hand_over", { to: "painter", title: "Paint", message: "Paint it red." })
-  const painter = claw.sent[1].sessionKey
-  await claw.end(builder, "The painter works on it.")
-  expect(claw.sent.length).toBe(2) // Not the result yet.
-  await claw.end(painter, "It is red.")
-  expect(claw.sent[2]).toMatchObject({ sessionKey: builder, message: expect.stringContaining("It is red.") })
-  await claw.end(builder, "A red chair.")
-  expect(claw.sent[3]).toMatchObject({ sessionKey: lead, message: expect.stringContaining("A red chair.") })
-  await claw.end(lead, "Your chair is ready.")
+  const [builder, painter] = [session("builder"), session("painter")]
+  const give = (key: string, to: string, title: string) => () => claw.use(key, "hand_over", { to, title, message: `${title}!` })
+  await claw.turn(lead, "The builder has it.", { prompt: "A red chair, please.", act: give(lead, "builder", "Chair") })
+  await claw.turn(builder, "The painter works on it.", { act: give(builder, "painter", "Paint") })
+  expect(claw.sent.map((m) => m.sessionKey)).toEqual([builder, painter]) // Not the result yet.
+  // The owner talks to the builder meanwhile. The lead does not hear that.
+  await claw.turn(builder, "I am fine.", { prompt: "How are you?" })
+  await claw.turn(painter, "It is red.")
+  expect(claw.sent[2]).toMatchObject({ sessionKey: builder, presentation: "internal", message: expect.stringMatching(/^\[w.* Result of "Paint" from painter\. You needed it for "Chair" from lead, w.*\]\nIt is red\.$/) })
+  await claw.turn(builder, "A red chair.")
+  expect(claw.sent[3]).toMatchObject({ sessionKey: lead, createIfMissing: true, message: expect.stringContaining("A red chair.") })
+  await claw.turn(lead, "Your chair is ready.")
   const { said, work } = await claw.state()
-  expect(said).toMatchObject([{ agent: "lead", text: "Your chair is ready." }])
+  expect(said.map((x: { text: string }) => x.text)).toEqual(["The builder has it.", "I am fine.", "Your chair is ready."])
   expect(work.map((x: { title: string; status: string }) => [x.title, x.status])).toEqual([["Chair", "done"], ["Paint", "done"]])
 })
 
@@ -267,31 +293,67 @@ test("work can be taken back, but only by who gave it away", async () => {
   await claw.use(lead, "hand_over", { to: "builder", title: "Chair", message: "Build." })
   expect(await claw.use("agent:builder:main", "cancel", { work: "Chair" })).toStartWith("You have no open work")
   expect(await claw.use(lead, "cancel", { work: "Chair" })).toBe("Cancelled.")
-  expect(claw.stopped).toEqual([claw.sent[0].sessionKey])
-  await claw.end(claw.sent[0].sessionKey, "The chair stands.")
+  expect(claw.stopped).toEqual([session("builder")])
+  await claw.turn(session("builder"), "The chair stands.")
   expect(claw.sent.length).toBe(1)
   expect((await claw.state()).work[0].status).toBe("cancelled")
 })
 
-test("open work and results outlast a restart", async () => {
+test("open work, waiting work and results outlast a restart", async () => {
   const one = start({ agents: all("lead", "builder", "painter") })
-  for (const to of ["builder", "painter"]) await one.use(lead, "hand_over", { to, title: to, message: "Go." })
+  const stop = new AbortController()
+  one.hooks.gateway_start({}, { abortSignal: stop.signal })
+  for (const [to, title] of [["builder", "Chair"], ["builder", "Table"], ["painter", "Paint"]]) await one.use(lead, "hand_over", { to, title, message: `${title}!` })
+  await one.turn(session("painter"), "Painted.")
+  // The turn is broken off, which is no result. OpenClaw calls gateway_stop only later.
+  await one.turn(session("builder"), "", { act: async () => stop.abort(), success: false })
   one.sent.push = () => {
-    throw new Error("OpenClaw stops")
+    throw new Error("Gateway is shutting down")
   }
-  await one.end(one.sent[1].sessionKey, "Painted.")
+  await one.use(lead, "ask", { to: "painter", message: "Which red?" })
   one.hooks.gateway_stop()
-  await one.end(one.sent[0].sessionKey, "", false) // Broken off, which is no result.
   const two = start({ agents: all("lead", "builder", "painter") }, { dir: one.dir })
-  two.hooks.gateway_start()
-  await Bun.sleep(1)
-  expect(two.sent.map((m) => m.sessionKey)).toEqual([one.sent[0].sessionKey, lead])
-  expect(two.sent[1].message).toContain("Painted.")
+  two.hooks.gateway_start({}, {})
+  await Bun.sleep(5)
+  expect(two.sent.map((m) => m.sessionKey)).toEqual([session("builder"), session("builder"), session("painter"), lead])
+  expect(two.sent.map((m) => m.message)).toEqual([expect.stringContaining('restarted while you worked on "Chair"'), expect.stringContaining("Table!"), expect.stringContaining("Which red?"), expect.stringContaining("Painted.")])
+  await two.turn(session("builder"), "A chair.")
+  await two.turn(session("builder"), "A table.")
+  expect((await two.state()).work.map((x: { text: string }) => x.text)).toEqual(["A chair.", "A table.", "Painted.", ""])
+})
+
+test("work that arrives during the start comes once, and two first messages come one after the other", async () => {
+  const claw = start({ agents: {}, events: [mail] }, { refuse: 1 })
+  for (const text of ["One", "Two"]) await claw.event({ capability: "mail", name: "received", payload: { customer: 42, text } })
+  claw.hooks.gateway_start({}, {})
+  await Bun.sleep(700)
+  expect(claw.sent.map((m) => /"text":"(\w+)"/.exec(m.message)?.[1])).toEqual(["One", "Two"])
+})
+
+test("an agent tells the owner something while it works for another one", async () => {
+  const claw = start({ agents: { ...all("lead"), robot: { ...rules.files, answers: true } } })
+  const key = session("robot", "room=2")
+  expect(await claw.use(key, "tell_owner", { message: "Somebody fell." })).toStartWith("The owner has it")
+  expect(claw.notices).toEqual([{ sessionKey: key, text: "Somebody fell." }])
+  expect((await claw.state()).said).toEqual([{ agent: "robot", text: "Somebody fell.", conversation: "room=2" }])
 })
 
 test("an agent has only the tools that it may use", async () => {
   const claw = start({ agents: { ...all("lead", "desk"), visitor: rules.files } })
   for (const name of ["send_message", "ask", "hand_over", "cancel"]) expect(await claw.use("agent:visitor:main", name, { to: "lead", message: "Hi", title: "Hi", work: "Hi" })).toBeUndefined()
+})
+
+test("a schedule brings its work to the main chat, one time after the other", async () => {
+  const claw = start({ agents: {}, schedules: [{ ...daily, timezone: "UTC" }] })
+  const come = async () => {
+    expect(claw.hooks.before_agent_reply({}, { sessionKey: "agent:lead:agent-system-daily", jobId: "j" }).handled).toBe(true)
+    await Bun.sleep(1)
+    return claw.sent.length
+  }
+  expect([await come(), await come()]).toEqual([1, 1])
+  await claw.turn(lead, "The report.")
+  expect(await come()).toBe(2)
+  expect((await claw.state()).runs).toEqual({ j: 3 })
 })
 
 test("an urgent schedule reaches the main chat as a message", async () => {
@@ -308,18 +370,22 @@ test("an urgent schedule reaches the main chat as a message", async () => {
   expect([busy.sent, busy.steered]).toEqual([[], ["Smoke!"]])
 })
 
-test("an urgent message reaches an agent that works for another one", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-"))
-  const first = start({ agents: all("lead", "robot") }, { dir })
-  await first.use(lead, "hand_over", { to: "robot", title: "Clean", message: "Clean." })
-  const claw = start({ agents: all("lead", "robot") }, { dir, busy: first.sent[0].sessionKey })
-  await claw.use(lead, "send_message", { to: "robot", message: "Smoke!", urgent: true })
-  await claw.use(lead, "send_message", { to: "robot", message: "Good work." })
-  expect(claw.steered).toEqual([expect.stringContaining("Smoke!")])
-  expect(claw.sent).toMatchObject([{ sessionKey: "agent:robot:main" }])
+test("urgent work reaches an agent that works, and has an answer of its own", async () => {
+  const robot = session("robot")
+  const claw = start({ agents: { ...all("lead", "robot"), robot: { ...all("lead").lead, answers: true } } }, { busy: robot })
+  await claw.use(lead, "hand_over", { to: "robot", title: "Clean", message: "Clean." })
+  await claw.turn(robot, "It is clean.", {
+    act: async () => {
+      expect(await claw.use(lead, "hand_over", { to: "robot", title: "Fire", message: "Smoke!", urgent: true })).toStartWith("robot has it")
+      const id = /^\[(w\w+) Urgent work "Fire" from lead\./.exec(claw.steered[0])?.[1]
+      expect(await claw.use(robot, "reply", { work: "w00000000", message: "Hm." })).toStartWith("You have no work")
+      expect(await claw.use(robot, "reply", { work: id, message: "It is out." })).toStartWith("Done.")
+    },
+  })
+  expect(claw.sent.slice(1).map((m) => m.message.split("\n")[1])).toEqual(["It is out.", "It is clean."])
   // In another conversation, the agent does something else.
   await claw.use(session("lead", "room=2"), "send_message", { to: "robot", message: "Smoke!", urgent: true })
-  expect(claw.sent[1].sessionKey).toBe(session("robot", "room=2"))
+  expect([claw.steered.length, claw.sent[3].sessionKey]).toEqual([1, session("robot", "room=2")])
 })
 
 test("the sender learns that a message did not arrive", async () => {
@@ -337,7 +403,7 @@ test("the owner gets the answer to an event", async () => {
   await claw.event({ capability: "mail", name: "received" })
   await Bun.sleep(1)
   const [{ sessionKey, deliveryContext }] = claw.sent
-  expect(deliveryContext).toEqual({ channel: "telegram", to: "7" })
-  claw.hooks.agent_end({ messages: [{ role: "assistant", content: "A fire!" }], success: true }, { agentId: "support", sessionKey })
+  expect([sessionKey, deliveryContext]).toEqual([session("support"), { channel: "telegram", to: "7" }])
+  await claw.turn(sessionKey, "A fire!")
   expect(await claw.state()).toMatchObject({ said: [{ agent: "support", text: "A fire!" }], work: [{ status: "done" }] })
 })

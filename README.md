@@ -16,7 +16,7 @@ The Open Agent System Specification is a file format for agents that work togeth
 | Tools with allow, ask and deny | yes, with a plugin | yes, with a plugin | yes |
 | Schedules | approximate | with the bridge | yes |
 | Events | yes, with a plugin | with the bridge | yes |
-| A history for each conversation | approximate | with the bridge | approximate |
+| A history for each conversation | yes, with a plugin | with the bridge | approximate |
 | Groups of equal agents | yes, with a plugin | with the bridge | yes |
 | Several people | no | with the bridge | yes |
 | Agents that add agents | no | with the bridge | yes |

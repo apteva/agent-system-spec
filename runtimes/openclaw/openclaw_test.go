@@ -46,6 +46,7 @@ name: Team
 agents:
   lead: {instructions: Lead., communication: {request: [desk], delegate: [desk]}}
   desk: {instructions: Work.}
+  clock: {instructions: Tell the time.}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +56,8 @@ agents:
 		t.Fatal(err)
 	}
 	var config struct {
-		Agents struct {
+		Plugins struct{ Slots struct{ Memory string } }
+		Agents  struct {
 			Entries map[string]struct {
 				Tools struct{ Allow, Deny []string }
 			}
@@ -64,8 +66,11 @@ agents:
 	if err := json.Unmarshal(out["openclaw.json"], &config); err != nil {
 		t.Fatal(err)
 	}
-	lead, desk := config.Agents.Entries["lead"].Tools, config.Agents.Entries["desk"].Tools
-	if !slices.Equal(lead.Allow, []string{"ask", "cancel", "hand_over"}) || desk.Allow != nil || !slices.Equal(desk.Deny, []string{"*"}) {
-		t.Errorf("lead %v, desk %v", lead, desk)
+	if config.Plugins.Slots.Memory != "none" {
+		t.Error("the conversations of an agent share a memory")
+	}
+	lead, desk, clock := config.Agents.Entries["lead"].Tools, config.Agents.Entries["desk"].Tools, config.Agents.Entries["clock"].Tools
+	if !slices.Equal(lead.Allow, []string{"ask", "cancel", "hand_over"}) || !slices.Equal(desk.Allow, []string{"reply", "tell_owner"}) || clock.Allow != nil || !slices.Equal(clock.Deny, []string{"*"}) {
+		t.Errorf("lead %v, desk %v, clock %v", lead, desk, clock)
 	}
 }

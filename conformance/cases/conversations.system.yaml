@@ -7,9 +7,13 @@ agents:
     instructions: You answer customers.
     capabilities: [inbox, shop]
     permissions: {shop: {ask: [refund]}}
-    communication: {request: [expert], delegate: [expert]}
+    communication: {request: [expert, store], delegate: [expert]}
   expert:
     instructions: You know the machines.
+    communication: {request: [store]}
+  store:
+    instructions: You know what is on the shelves.
+    capabilities: [shelves]
 capabilities:
   inbox:
     tools: {answer_customer: {description: Write to a customer}}
@@ -19,6 +23,8 @@ capabilities:
     tools: {refund: {description: Pay money back}}
     events:
       order.changed: {payload: {type: object, properties: {customer: {type: integer}, order: {type: integer}, state: {type: string}}}}
+  shelves:
+    tools: {look: {description: Look for a thing on the shelves}}
 triggers:
   mail:
     agent: support

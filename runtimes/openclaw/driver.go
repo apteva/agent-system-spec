@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -400,26 +401,15 @@ func (d *Driver) trigger(ctx context.Context, name, agent string) error {
 	if err != nil {
 		return err
 	}
-	trigger := d.setup.System.Triggers[name]
 	for {
 		var run struct{ Enqueued bool }
 		if err := d.call(ctx, "cron.run", map[string]any{"id": id, "mode": "force"}, &run); err != nil {
 			return err
 		}
-		s, err := d.state(ctx)
-		if err != nil {
-			return err
-		}
 		if run.Enqueued {
 			break
 		}
-		// The job still runs. Skip this time if its work is open. Otherwise
-		// OpenClaw is only finishing the run before.
-		for _, x := range s.Work {
-			if trigger.Title != "" && x.Agent == agent && x.Title == trigger.Title && x.Status == "working" {
-				return nil
-			}
-		}
+		// OpenClaw is still finishing the run before.
 		if err := wait(ctx, name); err != nil {
 			return err
 		}
@@ -497,7 +487,9 @@ func (d *Driver) Work(ctx context.Context) ([]conformance.Work, error) {
 	return out, err
 }
 
-func (d *Driver) Native(agent string, a spec.Action, _ conformance.Prompt) (conformance.Native, error) {
+var urgent = regexp.MustCompile(`\[(w[0-9a-f]{8}) Urgent `)
+
+func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conformance.Native, error) {
 	n := conformance.Native{}
 	owner := func(m *spec.Outgoing) bool {
 		if m.To == spec.Owner {
@@ -522,6 +514,15 @@ func (d *Driver) Native(agent string, a spec.Action, _ conformance.Prompt) (conf
 			b, _ := json.Marshal(a.Reply.Data)
 			n.Text += "\n\n```json\n" + string(b) + "\n```"
 		}
+		// Something urgent that came in between has a tool. For all else, the
+		// last answer counts.
+		for _, text := range p.Messages {
+			if id := urgent.FindStringSubmatch(text); id != nil && strings.Contains(text, p.Answers) {
+				return conformance.Native{Tool: "reply", Args: map[string]any{"work": id[1], "message": strings.TrimPrefix(n.Text, "FAILED: "), "failed": a.Reply.Failed}}, nil
+			}
+		}
+	case a.Send != nil && a.Send.To == spec.Owner && slices.Contains(p.Tools, "tell_owner"):
+		n.Tool, n.Args = "tell_owner", map[string]any{"message": a.Send.Message}
 	case a.Send != nil && !owner(a.Send):
 		n.Tool, n.Args = "send_message", map[string]any{"to": a.Send.To, "message": a.Send.Message, "urgent": a.Send.Urgent}
 	case a.Request != nil && !owner(a.Request):

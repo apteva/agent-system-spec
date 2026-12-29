@@ -133,6 +133,11 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 		if len(c.Delegate) > 0 {
 			allow = append(allow, "hand_over", "cancel")
 		}
+		// Somebody can give it work while it does something else.
+		answers := takesWork(sys, k)
+		if answers {
+			allow = append(allow, "reply", "tell_owner")
+		}
 		for _, cap := range a.Capabilities {
 			server := serverName(sys, l, k, cap)
 			if server != cap {
@@ -158,7 +163,7 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 		if len(allow) == 0 {
 			access = obj{"deny": []string{"*"}}
 		}
-		rules[k] = obj{"send": append(list(c.Send), everybody(c.Send)...), "request": append(list(c.Request), everybody(c.Request)...), "delegate": append(list(c.Delegate), everybody(c.Delegate)...), "tools": tools, "open": open}
+		rules[k] = obj{"send": append(list(c.Send), everybody(c.Send)...), "request": append(list(c.Request), everybody(c.Request)...), "delegate": append(list(c.Delegate), everybody(c.Delegate)...), "tools": tools, "open": open, "answers": answers}
 		if a.Result != nil {
 			rules[k].(obj)["result"] = a.Result
 		}
@@ -191,16 +196,22 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 			return nil, err
 		}
 	}
+	// The memory of OpenClaw writes notes from long conversations to files that
+	// all conversations of the agent share. It loads even if allow omits it.
 	config := obj{
 		"gateway": obj{"mode": "local", "bind": "loopback", "auth": obj{"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}"}, "http": obj{"endpoints": obj{"chatCompletions": obj{"enabled": true}}}},
 		"agents":  obj{"defaults": obj{"skipBootstrap": true, "heartbeat": obj{"every": "0m"}}, "entries": entries},
-		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
-		"mcp":     obj{"servers": servers},
-		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules, "groups": groups(sys), "schedules": schedules(sys), "events": events(sys)}}}},
+		// A message of the owner must not end up in work for another agent, or its
+		// answer would go there. The guard brings urgent messages in by itself.
+		"messages": obj{"queue": obj{"mode": "followup"}},
+		"tools":    obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
+		"mcp":      obj{"servers": servers},
+		"plugins":  obj{"allow": []string{"agent-system-guard"}, "slots": obj{"memory": "none"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules, "groups": groups(sys), "schedules": schedules(sys), "events": events(sys)}}}},
 	}
 	if full {
 		delete(config["agents"].(obj), "defaults")
 		delete(config["plugins"].(obj), "allow")
+		delete(config["plugins"].(obj), "slots")
 		config["tools"] = obj{"profile": "full"}
 	}
 	if len(providers) > 0 {
@@ -218,6 +229,23 @@ func serverName(sys spec.System, l spec.Local, agent, capability string) string 
 		return capability
 	}
 	return capability + "-" + spec.Member(sys.GroupOf(agent), agent)
+}
+
+// takesWork says whether an agent can get work or questions from others, or
+// something urgent from a trigger. Its last answer is then not always for the owner.
+func takesWork(sys spec.System, agent string) bool {
+	is := func(n string) bool { return n == agent || slices.Contains(sys.Groups[n].Members, agent) }
+	for k := range sys.Agents {
+		if c := sys.Agent(k).Communication; c != nil && k != agent && (slices.ContainsFunc(c.Request, is) || slices.ContainsFunc(c.Delegate, is)) {
+			return true
+		}
+	}
+	for _, t := range sys.Triggers {
+		if t.Urgent && is(t.Agent) {
+			return true
+		}
+	}
+	return false
 }
 
 func groups(sys spec.System) obj {

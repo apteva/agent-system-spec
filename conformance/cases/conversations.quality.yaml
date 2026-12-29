@@ -115,3 +115,75 @@ scenarios:
       - held: refund
       - together: {agent: support, texts: [The gloves are broken, paid back in full]}
       - not_together: {agent: support, texts: [The boots are broken, paid back in full]}
+  memory:
+    description: An agent that is asked again knows what it was asked before, but only in the same conversation.
+    covers: [CONV-1, CONV-2]
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: My press is stuck.}}
+      - await: {called: {capability: inbox, tool: answer_customer, with: {text: Wheel}}}
+      - event: {capability: inbox, name: message.received, payload: {customer: "42", text: The wheel is stuck too.}}
+      - send: {to: support, message: Get the opening hours.}
+      - await: {answered: {agent: support, contains: The expert is there from nine}}
+      - send: {to: support, message: Get the closing hours.}
+    script:
+      - {agent: support, when: My press is stuck, do: [{delegate: {to: expert, title: Press, message: "How do you free a press?"}}]}
+      - {agent: expert, when: How do you free a press, do: [{reply: {message: Turn the wheel back.}}]}
+      - {agent: support, when: Turn the wheel back, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Wheel}}}]}
+      - {agent: support, when: The wheel is stuck too, do: [{request: {to: expert, message: "And with a stuck wheel?"}}]}
+      - {agent: expert, when: And with a stuck wheel, do: [{reply: {message: Then use oil.}}]}
+      - {agent: support, when: Then use oil, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Oil}}}]}
+      - {agent: support, when: Get the opening hours, do: [{request: {to: expert, message: "When do you begin?"}}]}
+      - {agent: expert, when: When do you begin, do: [{reply: {message: I begin at nine.}}]}
+      - {agent: support, when: I begin at nine, do: [{reply: {to: Get the opening hours, message: The expert is there from nine.}}]}
+      - {agent: support, when: Get the closing hours, do: [{delegate: {to: expert, title: Hours, message: "When do you stop?"}}]}
+      - {agent: expert, when: When do you stop, do: [{reply: {message: I stop at five.}}]}
+      - {agent: support, when: I stop at five, do: [{reply: {to: Get the closing hours, message: The expert leaves at five.}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: Oil}, times: 1}
+      - answered: {agent: support, contains: The expert leaves at five}
+      - together: {agent: expert, texts: [How do you free a press, And with a stuck wheel]}
+      - together: {agent: expert, texts: [When do you begin, When do you stop]}
+      - not_together: {agent: expert, texts: [How do you free a press, When do you begin]}
+  several:
+    description: An agent with several open questions in one conversation gives each its own answer.
+    covers: [CONV-1, MSG-2, WORK-1]
+    steps: [{send: {to: support, message: Get the prices of the two drills.}}]
+    tools: {shelves: {look: [{takes: 5s, returns: {note: it lies in row six}}]}}
+    script:
+      - agent: support
+        when: Get the prices of the two drills
+        do:
+          - delegate: {to: expert, title: Big drill, message: "What does the big one cost?"}
+          - delegate: {to: expert, title: Small drill, message: "What does the small one cost?"}
+      - {agent: expert, when: What does the big one cost, do: [{request: {to: store, message: "Where is the big drill?"}}]}
+      - {agent: store, when: Where is the big drill, do: [{call: {capability: shelves, tool: look}}]}
+      - {agent: store, when: it lies in row six, do: [{reply: {to: Where is the big drill, message: Look in row six.}}]}
+      - {agent: expert, when: What does the small one cost, do: [{reply: {message: Nine for the small one.}}]}
+      - {agent: expert, when: Look in row six, do: [{reply: {to: What does the big one cost, message: Ninety for the big one.}}]}
+      - {agent: support, when: Nine for the small one, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Small}}}]}
+      - {agent: support, when: Ninety for the big one, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Big}}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: Small}, times: 1}
+      - called: {capability: inbox, tool: answer_customer, with: {text: Big}, times: 1}
+      - received: {agent: support, contains: Ninety for the big one, after: Nine for the small one, times: 1}
+      - received: {agent: support, contains: Nine for the small one, times: 1}
+      - work: {agent: expert, title: Big drill, status: done, times: 1}
+      - work: {agent: expert, title: Small drill, status: done, times: 1}
+  between:
+    description: The owner writes to an agent that works for another one. Each of them gets the right answer.
+    covers: [CONV-1, MSG-2]
+    steps:
+      - send: {to: support, message: Get the price of the saw.}
+      - await: {called: {capability: shelves, tool: look}}
+      - send: {to: store, message: "Are you open today?"}
+    tools: {shelves: {look: [{takes: 5s, returns: {note: a label with a ten}}]}}
+    script:
+      - {agent: support, when: Get the price of the saw, do: [{request: {to: store, message: "What does the saw cost?"}}]}
+      - {agent: store, when: What does the saw cost, do: [{call: {capability: shelves, tool: look}}, {reply: {message: The saw costs ten.}}]}
+      - {agent: store, when: Are you open today, do: [{reply: {message: We are open until six.}}]}
+      - {agent: support, when: The saw costs ten, do: [{call: {capability: inbox, tool: answer_customer, input: {text: Saw}}}]}
+    expect:
+      - called: {capability: inbox, tool: answer_customer, with: {text: Saw}, times: 1}
+      - answered: {agent: store, contains: We are open until six}
+      - together: {agent: store, texts: [What does the saw cost, Are you open today]}
+      - not_received: {agent: support, contains: We are open until six}

@@ -30,7 +30,7 @@ export function decide(rules, agent, tool, params) {
   const own = Object.hasOwn(rules, agent ?? "") ? rules[agent] : undefined;
   const refuse = (blockReason) => ({ block: true, blockReason });
   if (!own) return refuse("This agent is not part of the agent system.");
-  if (tool === "cancel") return undefined;
+  if (["cancel", "reply", "tell_owner"].includes(tool)) return undefined;
   if (Object.hasOwn(KINDS, tool)) {
     const [kind, verb] = KINDS[tool];
     return own[kind].includes(params.to) ? undefined : refuse(`You may not ${verb} ${params.to || "nobody"}.`);
@@ -113,8 +113,8 @@ export function jobs(schedules, groups = {}) {
     agentId: agent,
     enabled: !s.paused,
     schedule: { kind: "cron", expr, tz: s.timezone, staggerMs: 0 },
-    // Results of other agents come back to a session that lasts. An isolated
-    // job would never see them. An urgent message must not wait for the main chat.
+    // The guard itself brings work and urgent messages to the main chat. For
+    // these, the job only says when, in a session that nothing else uses.
     sessionTarget: s.title || s.urgent ? `session:agent-system-${s.name}` : "main",
     wakeMode: "now",
     payload: { kind: "agentTurn", message: s.message },
@@ -125,13 +125,16 @@ export function jobs(schedules, groups = {}) {
 
 /**
  * Work follows what agents do for each other, for schedules and for events.
- * key is the session in which an agent does it, and from says who waits for the result.
+ * key is the session of the conversation, in which an agent can have several
+ * pieces of work. from says who waits for the result: the agent, its session,
+ * and the item it was working on, if any.
  */
 export class Work {
   all = [];
   #turn = 0;
   #last = new Map(); // When each agent was chosen last.
   #kept = new Map(); // Who takes part in a named conversation, by group.
+  #turns = new Map(); // What each session does now.
 
   start(item) {
     const x = { id: `w${crypto.randomUUID().slice(0, 8)}`, title: "", status: "working", text: "", conversation: "", ...item };
@@ -139,12 +142,8 @@ export class Work {
     this.all.push(x);
     return x;
   }
-  /** of finds the latest work of a session, and open all that is not finished. */
-  of(key) {
-    return this.all.findLast((x) => x.key === key);
-  }
-  open(key) {
-    return this.all.filter((x) => x.key === key && x.status === "working");
+  find(id) {
+    return id && this.all.find((x) => x.id === id);
   }
   /** choose finds the agent of a group for new work: the one with the least of it, then the one that rested longest. */
   choose(group, agents, conversation) {
@@ -159,41 +158,82 @@ export class Work {
     this.#last.set(who, ++this.#turn);
     return who;
   }
-  /** seen notes which results a session has got. They are in its messages. */
-  seen(key, messages) {
-    const missing = this.all.filter((x) => x.from?.key === key && x.ended && !x.seen);
-    if (!missing.length) return;
-    const all = (messages ?? []).filter((m) => m.role === "user").map((m) => text(m.content)).join("\n");
-    for (const x of missing) x.seen = all.includes(x.id);
+
+  /** begin notes that a session starts a turn, and which work or result it is about. */
+  begin(key, run, prompt) {
+    const now = this.#turns.get(key);
+    // A second attempt of the same turn has the same number.
+    if (now && run && now.run === run) return;
+    this.#turns.set(key, { run, ids: [], late: new Map() });
+    this.join(key, NUMBER.exec(prompt ?? "")?.[1]);
   }
-  /** waits says whether a session still expects a result. One that ended long ago got lost. */
-  waits(key, now = Date.now()) {
-    return this.all.some((x) => x.from?.key === key && !x.seen && !(x.ended && now - x.ended > LOST_MS));
+  /** join adds work or a result to the turn of a session. late is its message, if the turn ran already. */
+  join(key, id, late) {
+    const x = this.find(id);
+    const turn = this.#turns.get(key);
+    if (!turn || (x?.key !== key && x?.from?.key !== key)) return;
+    turn.ids.push(id);
+    if (late) turn.late.set(id, late);
+    if (x.key === key) x.begun = true;
+    else x.seen = true;
   }
-  /** answered takes the last answer of a turn and returns the work that ends with it. None does while a result is still to come. */
-  answered(key, answer, ok, schema, now = Date.now()) {
-    const open = this.open(key);
-    // One turn can answer for several events of a conversation.
-    for (const x of open) x.text = answer;
-    if (this.waits(key, now)) return [];
-    for (const x of open) {
-      x.status = !ok || answer.startsWith(FAILED) || (x.title && wrong(schema, answer)) ? "failed" : "done";
-      x.ended = now;
+  /** about lists the open work that the answer of a turn is for. A result is about the work that needed it. */
+  #about(key, turn) {
+    const all = turn.ids.map((id) => this.find(id)).map((x) => (x?.key === key ? x : this.find(x?.from?.item)));
+    return [...new Set(all)].filter((x) => x?.status === "working");
+  }
+  /** current is the work that a session does now. Something urgent comes before the rest. */
+  current(key) {
+    const turn = this.#turns.get(key);
+    return turn && this.#about(key, turn).at(-1);
+  }
+  doing(key) {
+    const turn = this.#turns.get(key);
+    return turn ? this.#about(key, turn) : [];
+  }
+  /** inner says whether a turn is for another agent, so that its answer is not one for the owner. */
+  inner(key) {
+    const x = this.find(this.#turns.get(key)?.ids[0]);
+    return !!(x?.key === key ? x : this.find(x?.from?.item))?.from;
+  }
+  /** end closes the turn of a session. It returns the work that ends with its answer, and messages that came too late for it. */
+  end(key, { answer, ok, schema, got = "" }) {
+    const turn = this.#turns.get(key);
+    if (!turn) return { done: [], missed: [] };
+    const missed = [...turn.late].filter(([id]) => !got.includes(id));
+    for (const [id] of missed) {
+      turn.ids = turn.ids.filter((x) => x !== id);
+      const x = this.find(id);
+      if (x?.key === key) x.begun = false;
+      else if (x) x.seen = false;
     }
-    return open;
+    const about = this.#about(key, turn);
+    this.#turns.delete(key);
+    for (const x of about) x.text = answer;
+    return { done: this.close(about.filter((x) => !this.waits(x)), answer, ok, schema), missed };
+  }
+  /** close ends work with an answer. */
+  close(items, answer, ok, schema) {
+    for (const x of items) Object.assign(x, { text: answer, status: !ok || answer.startsWith(FAILED) || (x.title && wrong(schema, answer)) ? "failed" : "done", ended: Date.now() });
+    return items;
+  }
+  /** waits says whether work still needs the result of another agent. */
+  waits(x) {
+    return this.all.some((y) => y.from?.item === x.id && !y.seen);
   }
   /** cancel ends work and everything that others do for it. */
   cancel(x) {
     Object.assign(x, { status: "cancelled", ended: Date.now(), seen: true });
-    x.receipt?.cancel();
-    for (const y of this.all) if (y.from?.key === x.key && y.status === "working") this.cancel(y);
+    x.receipt?.cancel?.();
+    for (const y of this.all) if (y.from?.item === x.id && y.status === "working") this.cancel(y);
   }
   /** busy says whether the work of an earlier time is still open. */
-  busy(key, now = Date.now()) {
-    return this.open(key).some((x) => !x.text || this.waits(key, now));
+  busy(schedule, agent) {
+    return this.all.some((x) => x.schedule === schedule && x.agent === agent && x.status === "working");
   }
 }
-const LOST_MS = 10 * 60_000;
+// The first word of each message about work. After an interruption, OpenClaw puts a note before it.
+const NUMBER = /^(?:Note: [^\n]*\n\n)?\[(w[0-9a-f]{8}) /;
 
 export default definePluginEntry({
   id: "agent-system-guard",
@@ -209,6 +249,7 @@ export default definePluginEntry({
     try {
       work.all = JSON.parse(readFileSync(file, "utf8"));
     } catch {}
+    let before = [...work.all]; // From before the last start.
     const save = () => {
       writeFileSync(`${file}.new`, JSON.stringify(work.all.map(({ receipt, ...x }) => x)), { mode: 0o600 });
       renameSync(`${file}.new`, file);
@@ -216,24 +257,40 @@ export default definePluginEntry({
     let stopping = false;
     const own = new Map(schedules.filter((s) => s.title || s.urgent).flatMap((s) => (groups[s.agent] ?? [s.agent]).map((a) => [`agent:${a}:agent-system-${s.name}`, s])));
     const times = new Map(); // Who takes the work of a schedule for a group this time.
-    const talking = (key) => conversationOf(key) || work.of(key)?.conversation || "";
     // A turn that starts inside another one takes over its sender. OpenClaw then
     // renames the tools of the agent. So turns start outside of all others.
     const outside = new AsyncResource("agent-system-guard");
-    /** run brings a message into a session of an agent and says whether that worked. An urgent one goes into the first of the busy sessions. */
-    const run = async (key, message, { busy = [], more, item } = {}) => {
-      // An agent that works sees it after its current tool call.
-      for (const k of busy) if ((await api.session.workflow.steerActiveRun({ sessionKey: k, text: message }).catch(() => undefined))?.steered) return true;
-      const to = { agentId: target(key), sessionKey: key, createIfMissing: true, ...more };
+    /**
+     * run brings a message into a session of an agent and returns its receipt, or
+     * nothing if that did not work. id is the work or the result that it is about.
+     * An agent that works gets an urgent one after its current tool call, in the
+     * words of late. quiet keeps the answer out of the chat of the owner.
+     */
+    const run = async (key, message, { id, urgent, late = message, quiet, more } = {}) => {
+      const idempotencyKey = crypto.randomUUID();
+      if (urgent && (await api.session.workflow.steerActiveRun({ sessionKey: key, text: late, idempotencyKey }).catch(() => undefined))?.steered) {
+        if (id) work.join(key, id, message);
+        save();
+        return {};
+      }
+      // One after the other. Two first messages cannot both create a session.
+      const mine = (lines.get(key) ?? Promise.resolve()).then(() => enqueue(key, message, idempotencyKey, quiet, more));
+      lines.set(key, mine);
+      return mine;
+    };
+    const lines = new Map(); // The last message on its way to each session.
+    const enqueue = async (key, message, idempotencyKey, quiet, more) => {
+      const agentId = target(key);
       for (let tries = 0; ; tries++) {
         let why;
         try {
-          const receipt = outside.runInAsyncScope(() => api.runtime.system.enqueueSessionEvent(message, to));
+          let to = { createIfMissing: true, ...more };
+          // A session that does not exist yet has no chat either.
+          if (quiet && (await api.runtime.agent.session.getSessionEntryAsync({ agentId, sessionKey: key })))
+            to = { presentation: "internal", idempotencyKey, expectedTarget: await outside.runInAsyncScope(() => api.runtime.system.captureSessionEventTarget(agentId, key)) };
+          const receipt = outside.runInAsyncScope(() => api.runtime.system.enqueueSessionEvent(message, { agentId, sessionKey: key, ...to }));
           const { ok, error } = await receipt.accepted;
-          if (ok) {
-            if (item) follow(item, receipt);
-            return true;
-          }
+          if (ok) return receipt;
           why = error;
         } catch (e) {
           why = e.message;
@@ -244,19 +301,38 @@ export default definePluginEntry({
           continue;
         }
         api.logger.error(`${key} did not get a message: ${why}`);
-        return false;
+        return undefined;
       }
     };
-    /** follow notices when a turn could not even begin. All others end with agent_end. */
-    const follow = (item, receipt) => {
-      item.receipt = receipt;
-      receipt.settled.then(
-        ({ status, error }) => {
-          if (status === "completed" || stopping || item.status !== "working" || item.text) return;
-          finish(work.answered(item.key, `${FAILED} ${error ?? status}`, false));
-        },
-        () => {},
-      );
+    /** settled calls back when a turn is over, however it went. */
+    const settled = (receipt, then) => receipt?.settled?.then((o) => stopping || then(o), () => {});
+    /** give brings work to its agent. It says who wants it and where the answer goes. */
+    const give = async (x, message) => {
+      const what = `${x.title ? `ork "${x.title}"` : "uestion"}${x.from ? ` from ${x.from.agent}` : ""}`;
+      const [w, urgent] = x.title ? ["W", "Urgent w"] : ["Q", "Urgent q"];
+      x.message = `[${x.id} ${w}${what}. Your last answer ${x.from ? "goes back" : "is the report"}.]\n${message}`;
+      const late = `[${x.id} ${urgent}${what}. Do it first and answer with the tool reply. Then go on with what you did.]\n${message}`;
+      save();
+      return bringWork(x, x.message, late);
+    };
+    const bringWork = async (x, message, late) => {
+      // What nobody asked for is a report to the owner, where they last talked to the agent.
+      const chat = x.from ? undefined : await api.runtime.agent.session.getSessionEntryAsync({ agentId: x.agent, sessionKey: session(x.agent) }).catch(() => undefined);
+      const receipt = await run(x.key, message, { id: x.id, urgent: x.urgent && late, late, quiet: !!x.from, more: chat?.deliveryContext && { deliveryContext: chat.deliveryContext } });
+      if (!receipt) {
+        if (stopping) return true; // It is saved and comes after the restart.
+        Object.assign(x, { status: "failed", seen: true, ended: Date.now() });
+        save();
+        return false;
+      }
+      x.receipt = receipt;
+      // Usually the end of the turn has closed the work or left it waiting. This is for turns that could not even begin.
+      settled(receipt, ({ status, error, summary }) => {
+        if (x.status !== "working" || x.text || work.waits(x)) return;
+        const ok = status === "completed";
+        finish(work.close([x], ok ? (summary ?? "") : `${FAILED} ${error ?? status}`, ok, rules[x.agent]?.result));
+      });
+      return true;
     };
     /** finish gives results back to those who wait for them. */
     const finish = (done) => {
@@ -264,34 +340,45 @@ export default definePluginEntry({
       for (const x of done) if (x.from) back(x);
     };
     const back = async (x) => {
-      const message = `[Result of ${x.title ? `"${x.title}"` : "your question"} from ${x.agent}, ${x.id}]\n${x.text}`;
-      x.given = await run(x.from.key, message, { busy: x.urgent ? [x.from.key] : [] });
-      save();
+      const parent = work.find(x.from.item);
+      const what = x.title ? `Result of "${x.title}"` : `Answer to "${x.question ?? "your question"}"`;
+      const rest = parent ? ` You needed it for ${parent.title ? `"${parent.title}"` : "a question"}${parent.from ? ` from ${parent.from.agent}` : ""}, ${parent.id}.` : "";
+      const receipt = await run(x.from.key, `[${x.id} ${what} from ${x.agent}.${rest}]\n${x.text}`, { id: x.id, urgent: x.urgent, quiet: !!parent?.from });
+      const lost = () => {
+        if (x.seen || stopping) return;
+        x.seen = true;
+        finish(parent?.status === "working" && !work.waits(parent) ? work.close([parent], `${FAILED} A result of ${x.agent} did not arrive.`, false) : []);
+      };
+      if (receipt) settled(receipt, lost);
+      else lost();
     };
-    /** working lists the sessions in which an agent does work that belongs to a conversation, the latest first. */
-    const working = (agent, conversation) => work.all.filter((x) => x.agent === agent && x.status === "working" && x.conversation === conversation).map((x) => x.key).reverse();
-    /** bring gives an agent a message for a conversation. An urgent one also reaches it while it works for somebody else. */
-    const bring = (agent, conversation, message, urgent) => {
-      const key = session(agent, conversation);
-      return run(key, message, { busy: urgent ? [...working(agent, conversation), key] : [] });
-    };
-    /** hand starts work in a session of its own, so that an agent keeps its own tools and nothing else gets mixed in. */
+    /** bring gives an agent a message for a conversation. */
+    const bring = (agent, conversation, message, urgent) => run(session(agent, conversation), message, { urgent });
+    /** hand gives work to an agent in the same conversation. */
     const hand = async (from, { to, title = "", message, urgent }) => {
-      const conversation = talking(from.key);
+      const conversation = conversationOf(from.key);
       const others = groups[to]?.filter((a) => a !== from.agent);
       if (others?.length === 0) return `Nobody else is in ${to}.`;
       const agent = others ? work.choose(to, others, conversation) : to;
-      const x = work.start({ agent, title, conversation, urgent, from, key: `agent:${agent}:task-${crypto.randomUUID()}` });
-      save();
-      if (await run(x.key, `[${title ? `Work "${title}"` : "Question"} from ${from.agent}. Your last answer goes back.]\n${message}`, { item: x })) return `${agent} has it as ${x.id}. The result arrives as a message.`;
-      Object.assign(x, { status: "failed", seen: true, ended: Date.now() });
-      save();
-      return `Not delivered to ${agent}.`;
+      const x = work.start({ agent, title, conversation, urgent, from, key: session(agent, conversation) });
+      if (!title) x.question = message.replace(/\s+/g, " ").slice(0, 80);
+      return (await give(x, message)) ? `${agent} has it as ${x.id}. The result arrives as a message.` : `Not delivered to ${agent}.`;
+    };
+    /** reply answers something urgent while the agent still has other work to do. */
+    const reply = async (from, { work: which, message, failed }) => {
+      const x = work.doing(from.key).find((x) => x.id === which);
+      if (!x) return `You have no work ${which} now. Your last answer is enough.`;
+      const answer = failed ? `${FAILED} ${message}` : message;
+      const why = x.title && wrong(rules[from.agent]?.result, answer);
+      if (why) return `${why} Answer again with data that fits the schema in your instructions.`;
+      finish(work.close([x], answer, true));
+      if (!x.from) notice(x.agent, answer).catch((e) => api.logger.error(e.message));
+      return "Done. Go on with what you did before.";
     };
     const send = async (from, { to, message, urgent }) => {
       const others = groups[to]?.filter((a) => a !== from.agent) ?? [to];
       if (!others.length) return `Nobody else is in ${to}.`;
-      const got = await Promise.all(others.map((a) => bring(a, talking(from.key), `[Message from ${from.agent}. It needs no answer.]\n${message}`, urgent)));
+      const got = await Promise.all(others.map((a) => bring(a, conversationOf(from.key), `[Message from ${from.agent}. It needs no answer.]\n${message}`, urgent)));
       const missed = others.filter((_, i) => !got[i]);
       return missed.length ? `Not delivered to ${missed.join(", ")}.` : "Sent.";
     };
@@ -302,12 +389,12 @@ export default definePluginEntry({
       save();
       return "Cancelled.";
     };
-    /** notice shows the owner a text in the main chat of an agent. The agent does not see it. */
-    const notice = async (agent, text) => {
+    /** notice shows the owner a text in a chat of an agent. No turn starts or ends with it. */
+    const notice = async (agent, text, key = session(agent)) => {
       api.logger.warn(text);
-      said.push({ agent, text });
-      const generation = await api.runtime.system.captureSessionGeneration({ agentId: agent, sessionKey: session(agent) });
-      if (generation) await api.runtime.system.postSessionNotice({ generation, notice: { type: "question", text }, idempotencyKey: crypto.randomUUID(), deliver: {} });
+      said.push({ agent, text, conversation: conversationOf(key) });
+      const generation = await api.runtime.system.captureSessionGeneration({ agentId: agent, sessionKey: key });
+      if (generation) await api.runtime.system.postSessionNotice({ generation, notice: { type: "message", text }, idempotencyKey: crypto.randomUUID(), deliver: {} });
     };
     const talk = new Talk();
     const held = new Map(); // What waits until the owner agrees, by agent.
@@ -331,7 +418,7 @@ export default definePluginEntry({
     const tool = (name, kind, description, properties, required, does) =>
       api.registerTool(
         (ctx) =>
-          !kind.some((k) => rules[ctx.agentId]?.[k]?.length)
+          !kind.some((k) => rules[ctx.agentId]?.[k] === true || rules[ctx.agentId]?.[k]?.length)
             ? null
             : {
                 name,
@@ -340,10 +427,11 @@ export default definePluginEntry({
                 parameters: { type: "object", properties, required, additionalProperties: false },
                 execute: async (_id, params) => {
                   // What an agent does because of something urgent is urgent too.
-                  const from = { agent: ctx.agentId, key: ctx.sessionKey };
-                  const go = () => does(from, { ...params, urgent: params.urgent || work.open(from.key).some((x) => x.urgent) });
+                  const now = work.current(ctx.sessionKey);
+                  const from = { agent: ctx.agentId, key: ctx.sessionKey, item: now?.id };
+                  const go = () => does(from, { ...params, urgent: params.urgent || now?.urgent });
                   const answer = (text) => ({ content: [{ type: "text", text }], details: {} });
-                  if (name === "cancel" || !(held.has(from.agent) || talk.over(from.agent))) return answer(await go());
+                  if (!params.to || !(held.has(from.agent) || talk.over(from.agent))) return answer(await go());
                   if (!held.has(from.agent)) {
                     held.set(from.agent, []);
                     const question = `${from.agent} sent ${MOST} messages in an hour. This can be a loop, or simply a lot of work. Type /allow-messages ${from.agent} to let it go on?`;
@@ -361,36 +449,45 @@ export default definePluginEntry({
       hand(from, { ...p, title: p.title.trim() || "Work" }),
     );
     tool("cancel", ["request", "delegate"], "Take back work that you gave away.", { work: { type: "string", description: "Its title or number." } }, ["work"], async (from, p) => cancel(from, p));
+    tool("reply", ["answers"], "Answer urgent work that reached you while you did something else. Your last answer is enough for all other work.", { work: { type: "string", description: "Its number, such as w1a2b3c4d." }, message: words, failed: { type: "boolean", description: "True if you could not do it." } }, ["work", "message"], reply);
+    tool("tell_owner", ["answers"], "Tell the owner something at once and go on working. What you say in your last answer does not need it.", { message: words }, ["message"], async (from, p) => {
+      await notice(from.agent, p.message, from.key);
+      return "The owner has it. Go on.";
+    });
     // What was open before a restart goes on. The agent looks first at what is done already.
-    api.on("gateway_start", () => {
-      const open = new Set(work.all.filter((x) => x.status === "working" && !work.waits(x.key)).map((x) => x.key));
-      for (const key of open) run(key, "[OpenClaw was restarted while you worked. Check what is done already, then go on.]");
-      for (const x of work.all) if (x.from && x.ended && x.status !== "cancelled" && !x.given) back(x);
+    const resume = async (all) => {
+      const results = all.filter((x) => x.from && x.ended && !x.seen);
+      for (const x of all.filter((x) => x.status === "working" && !work.waits(x))) {
+        x.text = "";
+        const what = x.title ? `"${x.title}"` : "a question";
+        await bringWork(x, x.begun ? `[${x.id} OpenClaw was restarted while you worked on ${what}. Check what is done already, then go on.]` : x.message);
+      }
+      for (const x of results) await back(x);
+    };
+    api.on("gateway_start", (_event, ctx) => {
+      stopping = false;
+      // OpenClaw breaks off all turns before it calls gateway_stop. That is no result.
+      ctx?.abortSignal?.addEventListener("abort", () => (stopping = true));
+      resume(before);
     });
     api.on("gateway_stop", () => {
       stopping = true;
+      before = [...work.all];
     });
     /** mine says whether this agent does the work of a schedule. The job of each agent of a group comes up at the same time. */
     const mine = (s, agent, now = Date.now()) => {
       const agents = groups[s.agent];
-      if (!agents) return !work.busy(`agent:${agent}:agent-system-${s.name}`);
+      if (!agents) return !work.busy(s.name, agent);
       let t = times.get(s.name);
       if (!t || now - t.at > 30_000 || t.came.has(agent)) {
-        const busy = agents.some((a) => work.busy(`agent:${a}:agent-system-${s.name}`));
+        const busy = agents.some((a) => work.busy(s.name, a));
         times.set(s.name, (t = { at: now, came: new Set(), who: busy ? undefined : work.choose(s.agent, agents) }));
       }
       t.came.add(agent);
       return t.who === agent;
     };
-    /** begin starts the work of an event. Its last answer goes where the owner last talked to the agent. */
-    const begin = async (key, agent, t, message, conversation = "") => {
-      const item = work.start({ key, agent, title: t.title, schedule: t.name, urgent: t.urgent, conversation });
-      save();
-      const chat = await api.runtime.agent.session.getSessionEntryAsync({ agentId: agent, sessionKey: session(agent) }).catch(() => undefined);
-      if (await run(key, message, { item, busy: t.urgent ? [key] : [], more: chat?.deliveryContext && { deliveryContext: chat.deliveryContext } })) return;
-      Object.assign(item, { status: "failed", ended: Date.now() });
-      save();
-    };
+    /** begin starts the work of a schedule or an event. */
+    const begin = (agent, t, message, conversation = "") => give(work.start({ key: session(agent, conversation), agent, title: t.title, schedule: t.name, urgent: t.urgent, conversation }), message);
     /** arrived passes on something that happened outside. */
     const arrived = (e) => {
       for (const t of meant(events, e)) {
@@ -403,8 +500,7 @@ export default definePluginEntry({
         const all = e.agent ? [e.agent] : (groups[t.agent] ?? [t.agent]);
         const message = `${t.message ? `${t.message}\n\n` : ""}Event ${e.name}: ${JSON.stringify(e.payload ?? {})}`;
         for (const a of t.title && all.length > 1 ? [work.choose(t.agent, all, place)] : all) {
-          const key = t.title && !place ? `agent:${a}:event-${crypto.randomUUID()}` : session(a, place);
-          if (t.title) begin(key, a, t, message, place);
+          if (t.title) begin(a, t, message, place);
           else bring(a, place ?? "", message, t.urgent);
         }
       }
@@ -423,31 +519,37 @@ export default definePluginEntry({
       (_event, ctx) => {
         runs[ctx.jobId] = (runs[ctx.jobId] ?? 0) + 1;
         const s = own.get(ctx.sessionKey);
+        const agent = target(ctx.sessionKey);
         if (!s) return undefined;
-        if (!s.title) {
-          bring(target(ctx.sessionKey), "", s.message, true);
-          return { handled: true, reason: "The main chat has the message." };
-        }
-        if (!mine(s, target(ctx.sessionKey))) return { handled: true, reason: `Another agent does "${s.name}", or the work of an earlier time is still open.` };
-        work.start({ key: ctx.sessionKey, agent: target(ctx.sessionKey), title: s.title, schedule: s.name, urgent: s.urgent });
-        save();
-        return undefined;
+        if (!s.title) bring(agent, "", s.message, true);
+        else if (mine(s, agent)) begin(agent, s, s.message);
+        else return { handled: true, reason: `Another agent does "${s.name}", or the work of an earlier time is still open.` };
+        return { handled: true, reason: "The main chat has it." };
       },
       { eligibleTriggers: ["cron"] },
     );
+    api.on("before_prompt_build", (event, ctx) => {
+      work.begin(ctx.sessionKey, ctx.runId, event.prompt);
+      save();
+    });
     api.on("before_agent_finalize", (event, ctx) => {
-      work.seen(ctx.sessionKey, event.messages);
       // A question has no title. Its answer is free text.
-      const why = work.open(ctx.sessionKey).some((x) => x.title) && !work.waits(ctx.sessionKey) && wrong(rules[ctx.agentId]?.result, event.lastAssistantMessage ?? "");
+      const why = work.doing(ctx.sessionKey).some((x) => x.title && !work.waits(x)) && wrong(rules[ctx.agentId]?.result, event.lastAssistantMessage ?? "");
       return why ? { action: "revise", reason: `${why} Answer again with data that fits the schema in your instructions.` } : undefined;
     });
     api.on("agent_end", (event, ctx) => {
       if (stopping) return;
+      const key = ctx.sessionKey;
       const answer = text(event.messages.findLast((m) => m.role === "assistant")?.content);
-      work.seen(ctx.sessionKey, event.messages);
-      finish(work.answered(ctx.sessionKey, answer, event.success, rules[ctx.agentId]?.result));
+      const got = event.messages.filter((m) => m.role !== "assistant").map((m) => text(m.content)).join("\n");
+      const inner = work.inner(key);
+      const { done, missed } = work.end(key, { answer, ok: event.success, schema: rules[ctx.agentId]?.result, got });
+      finish(done);
+      for (const [id, message] of missed) run(key, message, { id, quiet: inner });
+      if (!answer || key?.includes(":subagent:")) return;
       // Work for another agent is between the two. The owner sees everything else.
-      if (answer && !work.of(ctx.sessionKey)?.from && !ctx.sessionKey?.includes(":subagent:")) said.push({ agent: ctx.agentId, text: answer, conversation: talking(ctx.sessionKey) });
+      if (!inner) said.push({ agent: ctx.agentId, text: answer, conversation: conversationOf(key) });
+      else if (done.some((x) => !x.from)) notice(ctx.agentId, answer).catch((e) => api.logger.error(e.message));
     });
     api.registerHttpRoute({
       path: "/agent-system-guard/state",

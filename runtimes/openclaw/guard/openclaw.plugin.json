@@ -4,6 +4,6 @@
   "description": "Carries messages and work between the agents of an agent system file, and enforces its rules.",
   "categories": ["other"],
   "activation": {"onStartup": true},
-  "contracts": {"tools": ["send_message", "ask", "hand_over", "cancel"]},
+  "contracts": {"tools": ["send_message", "ask", "hand_over", "cancel", "reply", "tell_owner"]},
   "configSchema": {"type": "object", "properties": {"agents": {"type": "object"}, "groups": {"type": "object"}, "schedules": {"type": "array"}, "events": {"type": "array"}}, "required": ["agents"], "additionalProperties": false}
 }

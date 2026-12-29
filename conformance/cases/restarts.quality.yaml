@@ -52,6 +52,28 @@ scenarios:
     expect:
       - answered: {agent: lead, contains: I am back}
       - called: {capability: printer, tool: print_label, times: 1}
+  queued:
+    description: Work that waits behind other work of the same agent outlasts a restart.
+    covers: [MSG-3, MSG-5]
+    within: 150s
+    tools: {printer: {print_label: [{takes: 6s}]}}
+    steps:
+      - send: {to: lead, message: Please label the house.}
+      - await: {called: {capability: printer, tool: print_label}}
+      - restart: true
+    script:
+      - agent: lead
+        when: Please label the house
+        do:
+          - delegate: {to: desk, title: Label doors, message: Write the number on each door.}
+          - delegate: {to: desk, title: Label windows, message: Write the floor on each window.}
+      - {agent: desk, when: Write the number on each door, do: [{call: {capability: printer, tool: print_label}}, {reply: {message: The doors are done.}}]}
+      - {agent: desk, when: Write the floor on each window, do: [{reply: {message: The windows are done.}}]}
+    expect:
+      - received: {agent: lead, contains: The windows are done, times: 1}
+      - work: {agent: desk, title: Label windows, status: done, times: 1}
+      - work: {agent: desk, title: Label doors, status: done, times: 1}
+      - called: {capability: printer, tool: print_label, times: 1}
   withdrawn:
     description: Running work can be withdrawn too.
     covers: [WORK-4]
