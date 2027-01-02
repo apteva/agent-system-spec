@@ -653,7 +653,8 @@ func (b *Bridge) runSchedules() {
 			_ = b.save()
 			continue
 		}
-		if x.Paused || x.Schedule.Next(last).After(now) {
+		next := x.Schedule.Next(last)
+		if x.Paused || next.IsZero() || next.After(now) {
 			continue
 		}
 		b.s.LastRun[k] = now

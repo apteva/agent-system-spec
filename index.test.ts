@@ -38,3 +38,19 @@ test('templates share behavior, never access', () => {
   expect(mayContact(t, 'desk', 'send', 'lead')).toBe(false)
   expect(mayContact(t, 'desk', 'delegate', '@owner')).toBe(false)
 })
+
+test('one-time tasks round-trip without acquiring a recurrence', () => {
+  const doc = parseSystem(file('agency.system.yaml'))
+  const task = doc.triggers!.daily
+  task.schedule = { once: '2027-01-03T09:00:00+01:00' }
+  task.due = '2027-01-03T10:00:00Z'
+  expect(parseSystem(serialize(doc))).toEqual(doc)
+  task.schedule.every = 'week'
+  expect(() => parseSystem(serialize(doc))).toThrow()
+  task.schedule.at = '09:00'
+  expect(() => parseSystem(serialize(doc))).toThrow()
+  delete task.schedule.at
+  delete task.schedule.every
+  task.due = '2027-01-03T08:00:00Z'
+  expect(() => parseSystem(serialize(doc))).toThrow()
+})

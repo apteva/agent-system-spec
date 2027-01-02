@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Version is the format version. A document names it in apiVersion.
@@ -209,6 +210,7 @@ type Limits struct {
 
 // Trigger sends an agent a message at set times or when an event happens.
 type Trigger struct {
+	Due      string        `json:"due,omitempty" yaml:"due,omitempty"`
 	Agent    string        `json:"agent" yaml:"agent"`
 	Schedule *Schedule     `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	Event    *EventTrigger `json:"event,omitempty" yaml:"event,omitempty"`
@@ -513,6 +515,16 @@ func (sys System) checkAgent(a Agent, agents func(string, ...string) error, skil
 }
 
 func (sys System) checkTrigger(x Trigger) error {
+	if x.Due != "" {
+		if x.Schedule == nil || x.Schedule.Once == "" || strings.TrimSpace(x.Title) == "" {
+			return errors.New("a deadline requires a titled one-time trigger")
+		}
+		start, _ := time.Parse(time.RFC3339, x.Schedule.Once)
+		due, err := time.Parse(time.RFC3339, x.Due)
+		if err != nil || due.Unix() <= start.Unix() {
+			return errors.New("deadline must follow the scheduled start")
+		}
+	}
 	if (x.Schedule == nil) == (x.Event == nil) {
 		return errors.New("set either schedule or event")
 	}

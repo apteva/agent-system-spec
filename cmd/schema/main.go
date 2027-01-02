@@ -73,6 +73,12 @@ func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 				body += "  " + k + ": " + n + "\n"
 			}
 			w.defs[name] = obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+			if name == "Schedule" {
+				w.defs[name].(obj)["oneOf"] = []obj{
+					{"required": []string{"every"}, "not": obj{"required": []string{"once"}}},
+					{"required": []string{"once"}, "not": obj{"anyOf": []obj{{"required": []string{"at"}}, {"required": []string{"timezone"}}, {"required": []string{"on"}}, {"required": []string{"day"}}}}},
+				}
+			}
 			if !w.done[name] {
 				w.done[name] = true
 				fmt.Fprintf(w.ts, "export interface %s {\n%s}\n", name, body)

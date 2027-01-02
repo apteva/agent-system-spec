@@ -82,6 +82,11 @@ export function knows(sys: System, address: string): boolean {
 }
 const isGroup = (sys: System, k: string) => Object.hasOwn(sys.agents, k) && sys.agents[k].count !== undefined
 
+function validInstant(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+  return !!match && Number.isFinite(Date.parse(value)) && Number(match[3]) <= new Date(Date.UTC(+match[1], +match[2], 0)).getUTCDate()
+}
+
 export function parseSystem(source: string): System {
   const sys = read(source, isSystem)
   const agent = (k: string) => fail(k.startsWith('@') || !knows(sys, k), 'unknown agent ' + k)
@@ -136,6 +141,10 @@ export function parseSystem(source: string): System {
     fail(!x.schedule === !x.event, 'set either schedule or event')
     fail(bytes(x.message) > 8192 || bytes(x.title) > 200, 'the message or title is too long')
     text(x.message, x.title)
+    if (x.due) {
+      fail(!x.schedule?.once || !x.title?.trim(), 'a deadline requires a titled one-time trigger')
+      fail(!validInstant(x.due) || Math.floor(Date.parse(x.due)/1000) <= Date.parse(x.schedule!.once!)/1000, 'deadline must follow the scheduled start')
+    }
     if (x.event) {
       need(sys.capabilities, x.event.capability, 'capability')
       fail(!x.event.names.length, 'name at least one event')
@@ -151,7 +160,13 @@ export function parseSystem(source: string): System {
     const s = x.schedule!
     fail(!x.message, 'a schedule needs a message')
     fail(x.conversation, 'only an event has a conversation')
-    if (/^\d+m$/.test(s.every)) fail(s.at || s.timezone, 'a schedule in minutes has no at and no timezone')
+    if (s.once) {
+      fail(s.every || s.at || s.timezone || s.on?.length || s.day, 'choose once or a repeating schedule')
+      fail(!validInstant(s.once) || Date.parse(s.once) <= 0 || Date.parse(s.once)%1000, 'invalid one-time start')
+      continue
+    }
+    fail(!s.every, 'choose once or every')
+    if (/^\d+m$/.test(s.every!)) fail(s.at || s.timezone, 'a schedule in minutes has no at and no timezone')
     else fail(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.at ?? ''), 'set at to a time such as 09:00')
     if (s.timezone) try {
       if (s.timezone === 'Local') throw 0

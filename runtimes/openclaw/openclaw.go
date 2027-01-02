@@ -39,6 +39,12 @@ func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error)
 // compose also builds a system on OpenClaw as it comes: with its own tools,
 // skills, plugins and workspace files.
 func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][]byte, error) {
+	// A single instant cannot be expressed as a recurring cron job.
+	for k, t := range sys.Triggers {
+		if t.Schedule != nil && t.Schedule.Once != "" {
+			return nil, fmt.Errorf("trigger %s: one-time schedules are unsupported by this adapter", k)
+		}
+	}
 	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}

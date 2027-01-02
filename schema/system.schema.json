@@ -426,6 +426,47 @@
     },
     "Schedule": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "once"
+            ]
+          },
+          "required": [
+            "every"
+          ]
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "at"
+                ]
+              },
+              {
+                "required": [
+                  "timezone"
+                ]
+              },
+              {
+                "required": [
+                  "on"
+                ]
+              },
+              {
+                "required": [
+                  "day"
+                ]
+              }
+            ]
+          },
+          "required": [
+            "once"
+          ]
+        }
+      ],
       "properties": {
         "at": {
           "not": {
@@ -475,6 +516,13 @@
           "type": "array",
           "uniqueItems": true
         },
+        "once": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
+          "type": "string"
+        },
         "timezone": {
           "not": {
             "pattern": "\\u0000"
@@ -483,9 +531,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "every"
-      ],
+      "required": [],
       "type": "object"
     },
     "Skill": {
@@ -759,6 +805,13 @@
         },
         "conversation": {
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "due": {
+          "not": {
+            "pattern": "\\u0000"
+          },
+          "pattern": "\\S",
           "type": "string"
         },
         "event": {

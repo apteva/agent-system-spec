@@ -284,7 +284,8 @@ export interface Skill {
   description?: string
 }
 export interface Schedule {
-  every: '1m' | '2m' | '3m' | '4m' | '5m' | '6m' | '10m' | '12m' | '15m' | '20m' | '30m' | 'hour' | 'day' | 'week' | 'month'
+  once?: string
+  every?: '1m' | '2m' | '3m' | '4m' | '5m' | '6m' | '10m' | '12m' | '15m' | '20m' | '30m' | 'hour' | 'day' | 'week' | 'month'
   on?: ('monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday')[]
   day?: number
   at?: string
@@ -296,6 +297,7 @@ export interface EventTrigger {
   match?: Record<string, unknown>
 }
 export interface Trigger {
+  due?: string
   agent: string
   schedule?: Schedule
   event?: EventTrigger

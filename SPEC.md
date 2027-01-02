@@ -43,7 +43,7 @@ agents:
 
 - `permissions` on an agent: `default` and lists for `allow`, `ask` and `deny`, per capability.
 - `result` on an agent: a schema for the data of its finished work.
-- `triggers`: a `schedule` or an `event`, with the message to send. With a `title`, each run is a work item. A schedule repeats `every` hour, day, week, month or number of minutes that divides an hour, such as `15m`.
+- `triggers`: a `schedule` or an `event`, with the message to send. With a `title`, each run is a work item. A schedule either runs `once` at a whole-second RFC 3339 instant with a zone or repeats `every` hour, day, week, month or number of minutes that divides an hour, such as `15m`.
 - `conversation`, `urgent` and `expires` on a trigger: the properties of its message, see below.
 - `people`: others than the owner whom agents can write to.
 - `count` on an agent: the entry is a **group** with this many agents at the start.
@@ -147,6 +147,7 @@ The main conversation of an agent has no name. Work that starts there reaches ot
 
 ### Triggers
 
+- **TRIG-ONCE** A one-time trigger has only `once` in its schedule. A titled one-time trigger may set a separate `due` on the trigger after its start. Manual execution consumes the same occurrence. Restarts and retries must preserve the identity of the work and must not start another run.
 - **TRIG-1** A schedule sends its message at its local time, also across clock changes. A day that a month does not have means its last day.
 - **TRIG-2** A time is skipped while the message of an earlier time still waits. With a `title`, it is also skipped while the earlier work item is open.
 - **TRIG-3** Times that passed while the runtime was off count once.
