@@ -1,0 +1,13 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  unknown:
+    description: The model of the tests has no price. Its use does not count as free.
+    covers: [BUD-2]
+    within: 150s
+    steps:
+      - send: {to: lead, message: Greeting one.}
+    script:
+      - {agent: lead, when: Greeting one, do: [{reply: {message: Hello one.}}]}
+    expect:
+      - asked: {agent: lead, contains: udget}

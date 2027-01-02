@@ -1,0 +1,25 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Urgent
+entry: robot
+agents:
+  robot:
+    instructions: You look after the house.
+    capabilities: [house]
+    permissions: {house: {ask: [unlock]}}
+    communication: {send: [neighbor], delegate: [neighbor]}
+  neighbor:
+    instructions: You help in an emergency.
+    communication: {delegate: [robot]}
+capabilities:
+  house:
+    tools:
+      vacuum: {description: Clean one room}
+      ring: {description: Ring the bell}
+      park: {description: Drive to the charger}
+      unlock: {description: Open the front door}
+triggers:
+  fire: {agent: robot, schedule: {every: day, at: "03:00"}, urgent: true, message: There is smoke in the kitchen.}
+  flood: {agent: robot, schedule: {every: day, at: "04:00"}, urgent: true, title: Flood, message: Water is on the floor.}
+  tidy: {agent: robot, schedule: {every: day, at: "10:00"}, message: Tidy the living room.}
+  water: {agent: robot, schedule: {every: day, at: "11:00"}, title: Water the plants, expires: 3s, message: Fill the green can.}

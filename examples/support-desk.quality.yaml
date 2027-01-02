@@ -1,0 +1,35 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  two-customers:
+    description: A refund that waits for the owner holds up one customer only. Nobody reads about the other.
+    within: 150s
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: ann, text: My lamp arrived broken.}}
+      - await: {held: refund}
+      - event: {capability: inbox, name: message.received, payload: {customer: bob, text: "Do you sell bulbs?"}}
+      - await: {called: {capability: inbox, tool: reply_to_customer, with: {text: Yes we do}}}
+      - approve: refund
+        in: customer=ann
+    tools: {shop: {refund: [{returns: {note: the money is on its way}}]}}
+    script:
+      - {agent: support, when: My lamp arrived broken, do: [{call: {capability: shop, tool: refund, input: {order: 7}}}]}
+      - {agent: support, when: Do you sell bulbs, do: [{call: {capability: inbox, tool: reply_to_customer, input: {text: Yes we do}}}]}
+      - {agent: support, when: the money is on its way, do: [{call: {capability: inbox, tool: reply_to_customer, input: {text: You get your money back}}}]}
+    expect:
+      - called: {capability: shop, tool: refund, times: 1}
+      - called: {capability: inbox, tool: reply_to_customer, with: {text: You get your money back}, times: 1}
+      - together: {agent: support, texts: [My lamp arrived broken, the money is on its way]}
+      - not_together: {agent: support, texts: [My lamp arrived broken, Do you sell bulbs]}
+  lost-parcel:
+    description: What the shop reports about a customer joins the conversation with this customer.
+    steps:
+      - event: {capability: inbox, name: message.received, payload: {customer: ann, text: "Where is my vase?"}}
+      - await: {received: {agent: support, contains: Where is my vase}}
+      - event: {capability: shop, name: parcel.lost, payload: {customer: ann, order: 9}}
+    script:
+      - {agent: support, when: about the lost parcel, do: [{call: {capability: inbox, tool: reply_to_customer, input: {text: Your vase is lost}}}, {reply: {message: The customer knows.}}]}
+    expect:
+      - called: {capability: inbox, tool: reply_to_customer, with: {text: Your vase is lost}, times: 1}
+      - work: {agent: support, title: Lost parcel, status: done, times: 1}
+      - together: {agent: support, texts: [Where is my vase, about the lost parcel]}

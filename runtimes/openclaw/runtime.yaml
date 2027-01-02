@@ -6,13 +6,21 @@ features:
   send: {level: exact}
   request: {level: exact}
   delegate: {level: exact}
-  contact_rules: {level: exact, note: "A small plugin checks every call."}
+  contact_rules: {level: exact, note: "A plugin carries all messages and work between agents, and checks every call. The helpers of OpenClaw itself are not used: they inherit the tools of the agent that starts them."}
   tools: {level: exact, note: "MCP servers only."}
   tool_deny: {level: exact}
   tool_ask: {level: exact, note: "OpenClaw refuses a call after 10 minutes without a decision, and at once if no approver is connected."}
+  schedules: {level: approximate, note: "A missed run comes about two minutes after the start."}
   models: {level: exact}
-  offline_delivery: {level: approximate, note: "OpenClaw cannot stop a single agent. Open work continues after a restart."}
+  offline_delivery: {level: approximate, note: "OpenClaw cannot stop a single agent. After a restart, open work goes on and results still arrive."}
   owner_messages: {level: approximate, note: "A question is a normal answer in the chat. OpenClaw does not keep it open."}
   work_status: {level: exact}
   results: {level: approximate, note: "Wrong data goes back to the agent a few times. After that the requester sees it as failed work."}
-  loop_limit: {level: approximate, note: "OpenClaw limits depth and repeated calls. It does not ask the owner."}
+  loop_limit: {level: exact, note: "200 messages of one agent in an hour. More of them wait until the owner types /allow-messages and the name of the agent. A restart of OpenClaw begins a new count and drops what waits."}
+  events: {level: exact, note: "The plugin has the address POST /agent-system-guard/event for them. Events that come while OpenClaw is off are lost."}
+  conversations: {level: exact, note: "Each conversation is a session of its own, for messages, requests and work. The memory of OpenClaw is off, because all conversations of an agent would share it. If the owner types /new or sets up session resets, the history begins anew."}
+  count: {level: exact}
+  urgent: {level: approximate, note: "An agent that works gets an urgent message after its current tool call. One that waits for a decision gets it after that."}
+  expires: {level: approximate, note: "Messages arrive at once, so none gets old while OpenClaw runs. A schedule that it missed while it was off still comes."}
+  people: {level: none, note: "OpenClaw knows one operator, who answers for everybody."}
+  creation: {level: none, note: "An agent can start helpers for one task. It cannot add an agent that stays."}

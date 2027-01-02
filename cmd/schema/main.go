@@ -21,7 +21,7 @@ type writer struct {
 	done map[string]bool // Types that types.ts already has.
 }
 
-var patterns = map[string]string{"key": spec.KeyPattern, "event": spec.EventPattern, "vendor": spec.VendorPattern, "id": spec.VendorPattern, "semver": spec.SemverPattern}
+var patterns = map[string]string{"key": spec.KeyPattern, "event": spec.EventPattern, "vendor": spec.VendorPattern, "id": spec.VendorPattern, "semver": spec.SemverPattern, "person": spec.PersonPattern, "duration": spec.DurationPattern, "conversation": spec.ConversationPattern}
 
 func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 	if t.Kind() == reflect.Pointer {
@@ -60,6 +60,9 @@ func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 			for i := range t.NumField() {
 				f := t.Field(i)
 				k, optional := strings.CutSuffix(f.Tag.Get("json"), ",omitempty")
+				if k == "-" {
+					continue
+				}
 				p, n := w.describe(f.Type, f.Tag)
 				props[k] = p
 				if optional {
@@ -70,6 +73,12 @@ func (w *writer) describe(t reflect.Type, tag reflect.StructTag) (obj, string) {
 				body += "  " + k + ": " + n + "\n"
 			}
 			w.defs[name] = obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+			if name == "Schedule" {
+				w.defs[name].(obj)["oneOf"] = []obj{
+					{"required": []string{"every"}, "not": obj{"required": []string{"once"}}},
+					{"required": []string{"once"}, "not": obj{"anyOf": []obj{{"required": []string{"at"}}, {"required": []string{"timezone"}}, {"required": []string{"on"}}, {"required": []string{"day"}}}}},
+				}
+			}
 			if !w.done[name] {
 				w.done[name] = true
 				fmt.Fprintf(w.ts, "export interface %s {\n%s}\n", name, body)

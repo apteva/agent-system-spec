@@ -16,15 +16,21 @@ agents:
     model: strong
     effort: high
     communication: {send: [desk], request: [desk], delegate: [desk]}
-    creation: {templates: [clerk], max: 2}
+    creation: {agents: [helper], max: 2}
   desk:
     template: clerk
     capabilities: [crm]
     permissions:
-      crm: {default: ask, deny: [export_customers]}
+      crm: {default: ask, deny: [export_customers], approver: "@manager"}
     budget: {tokens: 200000, period: day}
     extensions:
       ai.apteva: {mode: cautious}
+  helper:
+    count: 1
+    instructions: Look up what you are asked for.
+    communication: {request: ["@manager"]}
+people:
+  manager: {description: Decides about customers}
 templates:
   clerk:
     instructions: Keep the customer list in order. Write \{{name}} where a name is missing.
@@ -46,11 +52,18 @@ triggers:
   new_customer:
     agent: desk
     event: {capability: crm, names: [customer.created], match: {vip: true}}
+    conversation: id
+    urgent: true
+    expires: 2d
     message: Greet the new customer.
   weekly:
     agent: lead
     schedule: {every: week, on: [monday], at: "09:00", timezone: Europe/Paris}
     title: Weekly report
     message: Summarize the week in {{language}}.
+  pulse:
+    agent: helper
+    schedule: {every: 15m}
+    message: Look for new customers.
 budget: {cost_usd: 50, period: month}
 limits: {agents: 5, depth: 1}

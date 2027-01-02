@@ -1,0 +1,21 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Sales team
+entry: seller
+parameters: {market: {type: string, description: Who we sell to}, goal: {type: integer, default: 10}}
+agents:
+  seller:
+    instructions: "Reach {{goal}} booked meetings a month with {{market}}. Each Monday, compare the numbers with the goal and change the plan. Write short, honest messages."
+    communication: {delegate: [researcher]}
+    capabilities: [crm, mail]
+    permissions: {crm: {deny: [delete_contact]}, mail: {ask: [send_mail]}}
+  researcher:
+    instructions: Find companies that fit. Prefer few good ones over many.
+    capabilities: [web]
+    result: {type: object, properties: {companies: {type: array, maxItems: 20, items: {type: object, properties: {name: {type: string}, why: {type: string}}, required: [name, why]}}}, required: [companies]}
+capabilities:
+  crm: {tools: {list_deals: {read_only: true}, save_contact: {}, delete_contact: {}}}
+  web: {tools: {search: {read_only: true}, open_page: {read_only: true}}}
+  mail: {tools: {send_mail: {}}}
+triggers:
+  monday: {agent: seller, schedule: {every: week, on: [monday], at: "08:30", timezone: Europe/Paris}, title: Weekly plan, message: Review the week and plan the next one.}

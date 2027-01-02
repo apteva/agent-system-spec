@@ -1,0 +1,13 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Restarts
+entry: lead
+agents:
+  lead:
+    instructions: You lead the team.
+    communication: {delegate: [desk]}
+  desk:
+    instructions: You print labels.
+    capabilities: [printer]
+capabilities:
+  printer: {tools: {print_label: {description: Print one label}}}

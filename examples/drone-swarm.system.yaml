@@ -1,0 +1,26 @@
+# Flying and avoiding each other is the job of the drones themselves. The agents decide who searches where.
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Search swarm
+entry: lead
+agents:
+  lead:
+    instructions: Split the search area into sectors, one per drone. Give the sector of a lost drone to its neighbours.
+    communication: {send: [drone], delegate: [drone]}
+    capabilities: [map]
+  drone:
+    count: 4
+    instructions: Search your sector. Tell the others where you are going. Come home when the battery is low. Only a person decides about contact with people.
+    communication: {send: [lead, drone]}
+    capabilities: [flight]
+    result:
+      type: object
+      properties:
+        covered: {type: number, minimum: 0, maximum: 1}
+        found: {type: array, items: {type: object, properties: {lat: {type: number}, lon: {type: number}, what: {type: string}}, required: [lat, lon, what]}}
+      required: [covered, found]
+capabilities:
+  map: {tools: {read_map: {read_only: true}, mark: {}}}
+  flight: {tools: {fly_route: {}, look: {read_only: true}, return_home: {}}, events: {battery.low: {}, link.lost: {}}}
+triggers:
+  low: {agent: drone, event: {capability: flight, names: [battery.low, link.lost]}, urgent: true, message: Return home. Tell the lead what is still open.}

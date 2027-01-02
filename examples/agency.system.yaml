@@ -1,0 +1,24 @@
+# Grows by itself. The manager adds one agent for each client.
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Agency
+entry: manager
+agents:
+  manager:
+    instructions: Give every client an agent of their own. Check their work each day. Remove nobody without asking.
+    communication: {send: [client], request: [client], delegate: [client]}
+    creation: {agents: [client], max: 30}
+    capabilities: [clients]
+  client:
+    count: 0
+    instructions: You look after one client. Know their goals.
+    capabilities: [mailbox]
+    permissions: {mailbox: {ask: [send_mail]}}
+    result: {type: object, properties: {done: {type: array, items: {type: string}}, blocked: {type: string}}, required: [done]}
+capabilities:
+  clients: {tools: {list_clients: {read_only: true}}}
+  mailbox: {tools: {read_mail: {read_only: true}, send_mail: {}}}
+triggers:
+  daily: {agent: manager, schedule: {every: day, at: "17:00", timezone: Europe/Paris}, title: Daily check, message: Ask the agent of each client for its results.}
+limits: {agents: 31, depth: 1}
+budget: {tokens: 5000000, period: day}

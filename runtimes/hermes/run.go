@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -30,14 +31,20 @@ import (
 type Hermes struct {
 	*bridge.Bridge
 
-	url    string
-	keys   map[string]string
+	local  spec.Local
+	full   bool
+	dir    string
+	env    []string
+	url    string // Of Hermes.
+	tools  string // Of the bridge.
 	cmd    *exec.Cmd
 	done   chan struct{}
 	server *http.Server
 
 	mu   sync.Mutex
-	runs map[string]string // The run of each agent that works now.
+	runs map[bridge.Place]string // The run of each place that works now.
+	// withdrawn lists the places that do not know yet why a held call ended.
+	withdrawn map[bridge.Place]bool
 }
 
 // Start writes the files into dir and starts the system there. It never reads
@@ -47,24 +54,27 @@ func Start(ctx context.Context, command, dir string, sys spec.System, l spec.Loc
 }
 
 func start(ctx context.Context, command, dir string, sys spec.System, l spec.Local, env []string, full bool) (*Hermes, error) {
+	h := &Hermes{local: l, full: full, dir: dir, env: env, runs: map[bridge.Place]string{}, withdrawn: map[bridge.Place]bool{}}
+	var err error
+	if h.Bridge, err = bridge.New(sys, h, filepath.Join(dir, "bridge.json")); err != nil {
+		return nil, err
+	}
+	sys = h.System() // Agents may have added others in an earlier run.
 	out, err := compose(sys, l, full)
 	if err != nil {
 		return nil, err
 	}
-	home := filepath.Join(dir, "hermes")
+	names := slices.Sorted(maps.Keys(sys.Agents))
 	if full {
-		if err := profiles(ctx, command, dir, home, env, slices.Sorted(maps.Keys(sys.Agents)), out); err != nil {
+		if err := profiles(ctx, command, dir, h.home(), env, names, out); err != nil {
 			return nil, err
 		}
-	}
-	h := &Hermes{keys: map[string]string{}, runs: map[string]string{}}
-	if h.Bridge, err = bridge.New(sys, h, filepath.Join(dir, "bridge.json")); err != nil {
-		return nil, err
 	}
 	tools, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
+	h.tools = "http://" + tools.Addr().String()
 	h.server = &http.Server{Handler: h.Bridge, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = h.server.Serve(tools) }()
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -75,25 +85,18 @@ func start(ctx context.Context, command, dir string, sys spec.System, l spec.Loc
 	_ = free.Close()
 	h.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	out[".env"] = fmt.Appendf(nil, "API_SERVER_ENABLED=true\nAPI_SERVER_PORT=%d\nAPI_SERVER_KEY=%s\n", port, rand.Text())
-	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
-		h.keys[k] = rand.Text()
-		out["profiles/"+k+"/.env"] = fmt.Appendf(nil, "API_SERVER_KEY=%s\nAGENT_SYSTEM_BRIDGE_URL=http://%s\nAGENT_SYSTEM_BRIDGE_TOKEN=%s\n%s", h.keys[k], tools.Addr(), h.Token(k), secrets(sys.Agent(k), l, env))
+	for _, k := range names {
+		out["profiles/"+k+"/.env"] = h.settings(sys, k)
 	}
-	for name, b := range out {
-		p := filepath.Join(home, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			return nil, errors.Join(err, h.Close())
-		}
-		if err := os.WriteFile(p, b, 0o600); err != nil {
-			return nil, errors.Join(err, h.Close())
-		}
+	if err := write(h.home(), out); err != nil {
+		return nil, errors.Join(err, h.Close())
 	}
 	log, err := os.Create(filepath.Join(dir, "gateway.log"))
 	if err != nil {
 		return nil, errors.Join(err, h.Close())
 	}
 	h.cmd = exec.Command(command, "gateway", "run")
-	h.cmd.Env = append(env, "HOME="+dir, "HERMES_HOME="+home, "NO_COLOR=1")
+	h.cmd.Env = append(env, "HOME="+dir, "HERMES_HOME="+h.home(), "NO_COLOR=1")
 	h.cmd.Dir, h.cmd.Stdout, h.cmd.Stderr = dir, log, log
 	h.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := h.cmd.Start(); err != nil {
@@ -106,19 +109,112 @@ func start(ctx context.Context, command, dir string, sys spec.System, l spec.Loc
 		b, _ := os.ReadFile(log.Name())
 		return nil, errors.Join(fmt.Errorf("Hermes %s\n%s", why, b[max(0, len(b)-2000):]), h.Close())
 	}
-	for k := range h.keys {
-		for h.call(ctx, k, http.MethodGet, "/v1/models", "", nil, nil) != nil {
-			select {
-			case <-h.done:
-				return fail("stopped")
-			case <-ctx.Done():
-				return fail("did not start")
-			case <-time.After(300 * time.Millisecond):
-			}
+	for _, k := range names {
+		if err := h.serves(ctx, k, true); err != nil {
+			return fail(err.Error())
 		}
 	}
 	h.Run()
 	return h, nil
+}
+
+func (h *Hermes) home() string { return filepath.Join(h.dir, "hermes") }
+
+// key lets the bridge call an agent. It stays the same, because Hermes knows a
+// message again only if it comes with the same key.
+func (h *Hermes) key(agent string) string { return h.Token("hermes " + agent) }
+
+// settings is the file with the secrets of one agent.
+func (h *Hermes) settings(sys spec.System, k string) []byte {
+	return fmt.Appendf(nil, "API_SERVER_KEY=%s\nAGENT_SYSTEM_BRIDGE_URL=%s\nAGENT_SYSTEM_BRIDGE_TOKEN=%s\n%s", h.key(k), h.tools, h.Token(k), secrets(sys.Agent(k), h.local, h.env))
+}
+
+func write(home string, files map[string][]byte) error {
+	for name, b := range files {
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// serves waits until Hermes answers for an agent, or no longer does.
+func (h *Hermes) serves(ctx context.Context, agent string, want bool) error {
+	for {
+		err := h.call(ctx, agent, http.MethodGet, "/v1/models", "", nil, nil)
+		if (err == nil) == want {
+			return nil
+		}
+		select {
+		case <-h.done:
+			return errors.New("stopped")
+		case <-ctx.Done():
+			return fmt.Errorf("did not start or stop %s in time", agent)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
+// Grow adds an agent while Hermes runs.
+func (h *Hermes) Grow(ctx context.Context, sys spec.System, name string) error {
+	out, err := profile(sys, h.local, name, h.full)
+	if err != nil {
+		return err
+	}
+	if h.full {
+		if err := profiles(ctx, h.cmd.Path, h.dir, h.home(), h.env, []string{name}, out); err != nil {
+			return err
+		}
+	}
+	out["profiles/"+name+"/.env"] = h.settings(sys, name)
+	if err := write(h.home(), out); err != nil {
+		return err
+	}
+	h.rescan()
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	return h.serves(ctx, name, true)
+}
+
+// Shrink takes an agent out of the running Hermes, with its history.
+func (h *Hermes) Shrink(_ context.Context, _ spec.System, name string) error {
+	h.mu.Lock()
+	runs := maps.Clone(h.runs)
+	h.mu.Unlock()
+	for at, id := range runs {
+		if at.Agent == name {
+			_ = h.call(context.Background(), name, http.MethodPost, "/v1/runs/"+id+"/stop", "", obj{}, nil)
+		}
+	}
+	err := os.RemoveAll(filepath.Join(h.home(), "profiles", name))
+	h.rescan()
+	return err
+}
+
+// rescan makes Hermes look at the profiles now. Otherwise it does so every 30
+// seconds.
+func (h *Hermes) rescan() {
+	file := filepath.Join(h.home(), "gateway.sock")
+	if _, err := os.Stat(file); err != nil {
+		b, err := os.ReadFile(file + ".path")
+		if err != nil {
+			return
+		}
+		file = strings.TrimSpace(string(b))
+	}
+	c, err := net.DialTimeout("unix", file, 2*time.Second)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte(`{"verb": "rescan-profiles", "id": 1, "protocol": 1}` + "\n")); err == nil {
+		_, _ = bufio.NewReader(c).ReadString('\n')
+	}
 }
 
 // profiles lets Hermes make the profiles itself, with its skills and default
@@ -205,7 +301,7 @@ func (h *Hermes) call(ctx context.Context, agent, method, path, id string, in, o
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+h.keys[agent])
+	req.Header.Set("Authorization", "Bearer "+h.key(agent))
 	req.Header.Set("Content-Type", "application/json")
 	if id != "" {
 		req.Header.Set("Idempotency-Key", id)
@@ -233,7 +329,8 @@ type run struct {
 	Status     string
 	Output     string
 	Error      any
-	Generation int `json:"execution_generation"`
+	Missed     string `json:"pending_steer"`
+	Generation int    `json:"execution_generation"`
 	Usage      struct {
 		Total int `json:"total_tokens"`
 	}
@@ -244,30 +341,79 @@ type run struct {
 	} `json:"pending_controls"`
 }
 
+// goOn stands for a message that the agent already has.
+func goOn(id string) string {
+	return fmt.Sprintf("The system was restarted while you worked on the last message (%s). The chat shows what you have done. Do not do any of it again. If something is missing, finish it now.", id)
+}
+
+// got says whether the last message in the chat of the place is this one, or
+// the request to go on with it.
+func (h *Hermes) got(ctx context.Context, at bridge.Place, id, text string) (bool, error) {
+	var page struct {
+		Data []struct {
+			Role    string
+			Content any
+		}
+	}
+	if err := h.call(ctx, at.Agent, http.MethodGet, "/api/sessions/"+h.Session(at)+"/messages?order=latest&limit=200", "", nil, &page); err != nil {
+		if strings.Contains(err.Error(), ": 404 ") {
+			return false, nil // The run was cut short before the chat began.
+		}
+		return false, err
+	}
+	last := ""
+	for _, m := range page.Data {
+		if s, ok := m.Content.(string); ok && m.Role == "user" {
+			last = s
+		}
+	}
+	return strings.Contains(last, text) || strings.Contains(last, goOn(id)), nil
+}
+
 // Turn runs an agent on a message. The key makes a second call with the same
 // id return the first run.
-func (h *Hermes) Turn(ctx context.Context, agent, id, text string) (bridge.Turn, error) {
+func (h *Hermes) Turn(ctx context.Context, at bridge.Place, id, text string) (bridge.Turn, error) {
+	h.mu.Lock()
+	if h.withdrawn[at] {
+		text += why
+		delete(h.withdrawn, at)
+	}
+	h.mu.Unlock()
 	for try := 1; ; try++ {
-		key := fmt.Sprintf("%s-%s-%d", agent, id, try)
+		key := fmt.Sprintf("%s-%s-%d", at.Agent, id, try)
+		if try > 1 {
+			// A restart cut the run short. A second copy of the message would
+			// make the agent begin again.
+			seen, err := h.got(ctx, at, id, text)
+			if err != nil {
+				return bridge.Turn{}, err
+			}
+			if seen {
+				key, text = key+"-on", goOn(id)
+			}
+		}
 		var r run
-		if err := h.call(ctx, agent, http.MethodPost, "/v1/runs", key, obj{"input": text, "session_id": "agent-" + agent}, &r); err != nil {
+		if err := h.call(ctx, at.Agent, http.MethodPost, "/v1/runs", key, obj{"input": text, "session_id": h.Session(at)}, &r); err != nil {
 			return bridge.Turn{}, err
 		}
 		h.mu.Lock()
-		h.runs[agent] = r.RunID
+		h.runs[at] = r.RunID
 		h.mu.Unlock()
-		r, err := h.wait(ctx, agent, r.RunID)
+		r, err := h.wait(ctx, at.Agent, r.RunID)
 		h.mu.Lock()
-		delete(h.runs, agent)
+		delete(h.runs, at)
+		if strings.Contains(r.Missed, strings.TrimSpace(why)) {
+			h.withdrawn[at] = true
+		}
 		h.mu.Unlock()
-		turn := bridge.Turn{Text: r.Output, Tokens: r.Usage.Total}
+		turn := bridge.Turn{Text: r.Output, Tokens: r.Usage.Total, Missed: r.Missed}
 		switch {
 		case err != nil:
 			return turn, err
 		case r.Status == "completed":
 			return turn, nil
 		case r.Status != "failed" && try < 3:
-			continue // A restart cut the run short. The chat shows what was done.
+			continue
 		}
 		return turn, fmt.Errorf("%w: %s %v", bridge.ErrFailed, r.Status, r.Error)
 	}
@@ -289,11 +435,52 @@ func (h *Hermes) wait(ctx context.Context, agent, id string) (r run, err error) 
 	}
 }
 
-// Held is a tool call that waits for the owner.
+const why = "\n\nThe tool call that waited for a decision was withdrawn because of this, not refused. If it is still needed afterwards, make it again."
+
+// Interrupt shows an agent a text after its current tool call. A call that waits
+// for a decision would hold it up, so it is withdrawn.
+func (h *Hermes) Interrupt(ctx context.Context, at bridge.Place, text string) error {
+	h.mu.Lock()
+	id := h.runs[at]
+	h.mu.Unlock()
+	if id == "" {
+		return errors.New("no run")
+	}
+	held, err := h.held(ctx, at, id)
+	if err != nil {
+		return err
+	}
+	for _, x := range held {
+		// Hermes takes no text while a call waits.
+		if h.decide(ctx, x, false) == nil {
+			h.mu.Lock()
+			h.withdrawn[at] = true
+			h.mu.Unlock()
+		}
+	}
+	h.mu.Lock()
+	if h.withdrawn[at] {
+		text += why
+	}
+	h.mu.Unlock()
+	if err := h.call(ctx, at.Agent, http.MethodPost, "/v1/runs/"+id+"/steer", "", obj{"input": text}, nil); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.withdrawn, at)
+	return nil
+}
+
+// Held is a tool call that waits for a person.
 type Held struct {
-	Agent, Run, ID string
-	Generation     int
-	Request        string
+	bridge.Place
+	// Person is the address of the one who decides, next to the owner.
+	Person           string
+	Capability, Tool string
+	Run, ID          string
+	Generation       int
+	Request          string
 }
 
 func (h *Hermes) Held(ctx context.Context) ([]Held, error) {
@@ -301,22 +488,49 @@ func (h *Hermes) Held(ctx context.Context) ([]Held, error) {
 	runs := maps.Clone(h.runs)
 	h.mu.Unlock()
 	var out []Held
-	for _, k := range slices.Sorted(maps.Keys(runs)) {
-		var r run
-		if err := h.call(ctx, k, http.MethodGet, "/v1/runs/"+runs[k], "", nil, &r); err != nil {
+	for at, id := range runs {
+		list, err := h.held(ctx, at, id)
+		if err != nil {
 			return nil, err
 		}
-		for _, c := range r.Controls {
-			if c.Kind == "approval" {
-				out = append(out, Held{k, runs[k], c.ID, r.Generation, c.Description})
+		out = append(out, list...)
+	}
+	slices.SortFunc(out, func(a, b Held) int { return strings.Compare(a.Agent+" "+a.ID, b.Agent+" "+b.ID) })
+	return out, nil
+}
+
+func (h *Hermes) held(ctx context.Context, at bridge.Place, id string) (out []Held, err error) {
+	var r run
+	if err := h.call(ctx, at.Agent, http.MethodGet, "/v1/runs/"+id, "", nil, &r); err != nil {
+		return nil, err
+	}
+	for _, c := range r.Controls {
+		if c.Kind != "approval" {
+			continue
+		}
+		x := Held{Place: at, Person: spec.Owner, Run: id, ID: c.ID, Generation: r.Generation, Request: c.Description}
+		sys := h.System()
+		for _, k := range sys.Agents[at.Agent].Capabilities {
+			for name := range sys.Capabilities[k].Tools {
+				if strings.Contains(x.Request, k+"."+name+" ") {
+					x.Capability, x.Tool, x.Person = k, name, sys.Approver(at.Agent, k)
+				}
 			}
 		}
+		out = append(out, x)
 	}
 	return out, nil
 }
 
-// Decide lets one held call run, or not.
-func (h *Hermes) Decide(ctx context.Context, x Held, allow bool) error {
+// Decide lets one held call run, or not. Only the person who approves this
+// capability and the owner can.
+func (h *Hermes) Decide(ctx context.Context, as string, x Held, allow bool) error {
+	if as != spec.Owner && as != x.Person {
+		return fmt.Errorf("%s does not decide this", as)
+	}
+	return h.decide(ctx, x, allow)
+}
+func (h *Hermes) decide(ctx context.Context, x Held, allow bool) error {
 	choice := map[bool]string{true: "once", false: "deny"}[allow]
 	return h.call(ctx, x.Agent, http.MethodPost, "/v1/runs/"+x.Run+"/approval", "", obj{"request_id": x.ID, "execution_generation": x.Generation, "choice": choice}, nil)
 }

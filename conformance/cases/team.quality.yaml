@@ -1,0 +1,33 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  next:
+    description: After a result, an agent hands the next part to another one, which uses its own tools.
+    covers: [WORK-1, TOOL-1]
+    steps: [{send: {to: lead, message: We need a chair.}}]
+    tools: {scale: {weigh: [{returns: {kilos: 7}}]}}
+    script:
+      - {agent: lead, when: We need a chair, do: [{delegate: {to: builder, title: Build, message: Build a chair.}}]}
+      - {agent: builder, when: Build a chair, do: [{call: {capability: workshop, tool: build}}, {reply: {message: The chair stands.}}]}
+      - {agent: lead, when: The chair stands, do: [{delegate: {to: tester, title: Test, message: Weigh the chair.}}]}
+      - {agent: tester, when: Weigh the chair, do: [{call: {capability: scale, tool: weigh}}, {reply: {message: It weighs seven kilos.}}]}
+      - {agent: lead, when: It weighs seven kilos, do: [{reply: {to: We need a chair, message: The chair is ready.}}]}
+    expect:
+      - called: {capability: scale, tool: weigh, times: 1}
+      - work: {agent: tester, title: Test, status: done}
+      - answered: {agent: lead, contains: The chair is ready}
+  deep:
+    description: An agent that works for another one hands over a part of it, and the results come back up.
+    covers: [WORK-1, TOOL-1]
+    steps: [{send: {to: lead, message: We need a red chair.}}]
+    script:
+      - {agent: lead, when: We need a red chair, do: [{delegate: {to: builder, title: Build, message: Build a red chair.}}]}
+      - {agent: builder, when: Build a red chair, do: [{call: {capability: workshop, tool: build}}, {delegate: {to: painter, title: Paint, message: Paint the chair red.}}]}
+      - {agent: painter, when: Paint the chair red, do: [{call: {capability: paint, tool: spray}}, {reply: {message: The paint is dry.}}]}
+      - {agent: builder, when: The paint is dry, do: [{reply: {to: Build a red chair, message: A red chair stands here.}}]}
+      - {agent: lead, when: A red chair stands here, do: [{reply: {to: We need a red chair, message: The red chair is ready.}}]}
+    expect:
+      - called: {capability: paint, tool: spray, times: 1}
+      - work: {agent: painter, title: Paint, status: done}
+      - work: {agent: builder, title: Build, status: done}
+      - answered: {agent: lead, contains: The red chair is ready}

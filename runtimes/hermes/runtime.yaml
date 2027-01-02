@@ -12,9 +12,16 @@ features:
   work_status: {level: exact}
   results: {level: exact}
   schedules: {level: exact}
+  events: {level: exact, note: "The program that starts the bridge passes the events on."}
   budget_tokens: {level: exact, note: "A turn that already runs is finished."}
   loop_limit: {level: exact}
   tools: {level: exact, note: "MCP servers only."}
   tool_deny: {level: exact, note: "A small plugin checks every call."}
   tool_ask: {level: exact}
   models: {level: exact}
+  conversations: {level: exact, note: "Each conversation is a session of its own."}
+  people: {level: exact, note: "The program that starts the bridge shows each person their questions and passes on who answered."}
+  count: {level: exact}
+  creation: {level: exact, note: "A new agent is a new profile. Hermes needs a few seconds to serve it."}
+  urgent: {level: exact, note: "Hermes shows it after the current tool calls. A call that waits for a decision is withdrawn."}
+  expires: {level: exact}

@@ -20,27 +20,38 @@ type Driver interface {
 	Deploy(context.Context, Setup) error
 	Close() error
 
-	// Send delivers a message of the owner.
-	Send(ctx context.Context, agent, text string) error
+	// Send delivers what somebody writes to an agent: the owner, or in a named
+	// conversation anybody.
+	Send(ctx context.Context, m spec.Message) error
 	// Stop and Start switch one agent. A runtime that has no stopped agents
 	// returns ErrUnsupported.
 	Stop(ctx context.Context, agent string) error
 	Start(ctx context.Context, agent string) error
+	// Restart stops the whole runtime, calls off while nothing runs, and starts
+	// it again with everything it has stored.
+	Restart(ctx context.Context, off func() error) error
+	// Remove takes an agent out of the running system.
+	Remove(ctx context.Context, agent string) error
 	// Trigger runs a schedule now, the same way as at its time.
 	Trigger(ctx context.Context, name string) error
+	// Event tells the runtime that something happened outside. An event that the
+	// runtime refuses to use is no error.
 	Event(ctx context.Context, e spec.NewEvent) error
 
-	// Held lists tool calls that wait for the owner.
+	// Held lists tool calls that wait for a person.
 	Held(context.Context) ([]Held, error)
-	Decide(ctx context.Context, h Held, allow bool) error
-	// Seen lists what agents told and asked the owner.
+	// Decide and Answer return an error if this person may not do it.
+	Decide(ctx context.Context, as string, h Held, allow bool) error
+	// Seen lists what agents and the runtime told and asked people.
 	Seen(context.Context) ([]Said, error)
-	Answer(ctx context.Context, agent, text string) error
+	// Answer replies to the oldest open question of the agent in a conversation.
+	Answer(ctx context.Context, as string, m spec.Message) error
 	Work(context.Context) ([]Work, error)
 
 	// Native turns an action into the tool call that a model on this runtime
 	// would make. Without a tool, the text ends the turn. The action is empty
-	// when the script has nothing to do.
+	// when the script has nothing to do. ErrUnsupported says that no model on
+	// this runtime can do it.
 	Native(agent string, a spec.Action, p Prompt) (Native, error)
 }
 
@@ -56,10 +67,12 @@ type Setup struct {
 	// connects tools over plain HTTP. The local file has the MCP addresses.
 	ToolsURL string
 }
-type Held struct{ ID, Agent, Tool string }
+type Held struct{ ID, Agent, Tool, Conversation string }
 type Said struct {
 	Agent, Text string
-	Question    bool
+	// Person is an address such as @owner.
+	Person, Conversation string
+	Question             bool
 }
 type Work struct {
 	Agent, Title, Status string

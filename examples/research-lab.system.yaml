@@ -1,0 +1,18 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Research lab
+entry: scientist
+agents:
+  scientist:
+    instructions: Find a coating that lasts 1000 hours. Plan each experiment from the results so far, and let the critic check it first.
+    communication: {request: [critic]}
+    capabilities: [results, bench]
+    permissions: {bench: {ask: [heat_above_200], deny: [open_acid_store]}}
+  critic:
+    instructions: Try to prove the scientist wrong. Name the simplest other explanation.
+    model: other
+    capabilities: [results]
+    permissions: {results: {default: deny, allow: [read_results]}}
+capabilities:
+  results: {tools: {read_results: {read_only: true}, add_result: {}}}
+  bench: {tools: {mix: {}, measure: {read_only: true}, heat_above_200: {}, open_acid_store: {}}}

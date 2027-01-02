@@ -1,0 +1,24 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Bookkeeping
+entry: bookkeeper
+agents:
+  bookkeeper:
+    instructions: Record each invoice. Ask the owner if an amount or a supplier looks unusual.
+    communication: {request: [auditor]}
+    capabilities: [books, bank]
+    permissions: {bank: {allow: [list_payments], ask: [prepare_payment], deny: [send_payment]}}
+  auditor:
+    description: Checks entries independently
+    instructions: Look for mistakes and duplicates. Trust no entry without a document.
+    model: careful
+    capabilities: [books]
+    permissions: {books: {default: deny, allow: [read_entries]}}
+capabilities:
+  books:
+    tools: {read_entries: {read_only: true}, add_entry: {}}
+    events: {invoice.received: {payload: {type: object, properties: {kind: {type: string}, supplier: {type: string}}}}}
+  bank: {tools: {list_payments: {read_only: true}, prepare_payment: {}, send_payment: {}}}
+triggers:
+  invoice: {agent: bookkeeper, event: {capability: books, names: [invoice.received], match: {kind: supplier}}, title: Record invoice, message: Record this invoice.}
+  close: {agent: bookkeeper, schedule: {every: month, day: 31, at: "18:00", timezone: Europe/Paris}, title: Monthly close, message: Close the month and have it checked.}

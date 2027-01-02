@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -37,14 +38,27 @@ type Driver struct {
 	base   string
 	token  string
 	client *http.Client
+	// people have accounts of their own.
+	people map[string]*http.Client
 	system string
 	agents map[string]int64
-	cmd    *exec.Cmd
-	done   chan struct{}
+	// stopped agents stay off after a restart.
+	stopped                map[string]bool
+	command, port, project string
+	cmd                    *exec.Cmd
+	done                   chan struct{}
 
-	// asked holds the call of each agent that may wait for a decision.
-	mu    sync.Mutex
-	asked map[string]conformance.Native
+	// asked holds the call that may wait for a decision, for each agent and
+	// conversation.
+	mu       sync.Mutex
+	asked    map[string]question
+	repeated map[string]bool // Requests whose decision an agent has seen.
+}
+
+// question is a call that may wait for a decision, and what the agent made it for.
+type question struct {
+	call  conformance.Native
+	cause string
 }
 
 func (d *Driver) Runtime() spec.Runtime { return Runtime() }
@@ -57,6 +71,11 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	if err != nil {
 		return err
 	}
+	accounts := map[string]spec.Account{}
+	for k := range s.Local.People {
+		accounts[k] = spec.Account{Native: obj{"email": k + "@example.test"}}
+	}
+	s.Local.People = accounts
 	files, err := compose(s.System, s.Local, s.Full)
 	if err != nil {
 		return err
@@ -80,16 +99,31 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	port := fmt.Sprint(free.Addr().(*net.TCPAddr).Port)
 	_ = free.Close()
-	log, err := os.Create(filepath.Join(s.Dir, "server.log"))
+	if err := os.MkdirAll(filepath.Join(s.Dir, "home"), 0o700); err != nil {
+		return err
+	}
+	d.setup, d.token, d.asked, d.repeated, d.stopped = s, rand.Text(), map[string]question{}, map[string]bool{}, map[string]bool{}
+	d.base = "http://127.0.0.1:" + port + "/api"
+	d.client, d.people = browser(), map[string]*http.Client{}
+	d.command, d.port = command, port
+	if err := d.launch(ctx); err != nil {
+		return err
+	}
+	return d.deploy(ctx, files["system.json"])
+}
+
+func browser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar, Timeout: 60 * time.Second}
+}
+
+// launch starts the server and waits until it answers.
+func (d *Driver) launch(ctx context.Context) error {
+	s, command, port, home := d.setup, d.command, d.port, filepath.Join(d.setup.Dir, "home")
+	log, err := os.OpenFile(filepath.Join(s.Dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	home := filepath.Join(s.Dir, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
-	}
-	d.setup, d.token, d.asked = s, rand.Text(), map[string]conformance.Native{}
-	d.base = "http://127.0.0.1:" + port + "/api"
 	d.cmd = exec.Command(command)
 	// Nothing outside this machine is needed.
 	d.cmd.Env = []string{"HOME=" + home, "APTEVA_HOME=" + home, "PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "PORT=" + port,
@@ -103,12 +137,23 @@ func (d *Driver) Deploy(ctx context.Context, s conformance.Setup) error {
 	}
 	d.done = make(chan struct{})
 	go func() { _ = d.cmd.Wait(); _ = log.Close(); close(d.done) }()
-	jar, _ := cookiejar.New(nil)
-	d.client = &http.Client{Jar: jar, Timeout: 60 * time.Second}
-	if err := d.until(ctx, func() error { return d.call(ctx, http.MethodGet, "/health", nil, nil) }); err != nil {
+	return d.until(ctx, func() error { return d.call(ctx, http.MethodGet, "/health", nil, nil) })
+}
+
+// Restart also stops the agents. Apteva starts those that ran before.
+func (d *Driver) Restart(ctx context.Context, off func() error) error {
+	if err := errors.Join(d.Close(), off()); err != nil {
 		return err
 	}
-	return d.deploy(ctx, files["system.json"])
+	if err := d.launch(ctx); err != nil {
+		return err
+	}
+	return d.running(ctx)
+}
+
+func (d *Driver) Remove(ctx context.Context, agent string) error {
+	d.setup.System = d.setup.System.Without(agent)
+	return d.call(ctx, http.MethodDelete, fmt.Sprintf("/agents/%d", d.agents[agent]), nil, nil)
 }
 
 // until repeats something while the server starts.
@@ -157,11 +202,34 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 		if b.MCP == nil {
 			continue
 		}
-		auth, credentials := "none", obj{}
-		if b.MCP.TokenEnv != "" {
-			auth, credentials["token"] = "bearer", os.Getenv(b.MCP.TokenEnv)
+		join := func(name string, b spec.Binding, own bool) error {
+			auth, credentials := "none", obj{}
+			if own {
+				auth, credentials["base_url"] = "api_key", b.MCP.URL
+			}
+			if b.MCP.TokenEnv != "" {
+				auth, credentials["token"] = "bearer", os.Getenv(b.MCP.TokenEnv)
+			}
+			return connect(slug(k), name, auth, credentials, true)
 		}
-		if err := connect(slug(k), slug(k), auth, credentials, true); err != nil {
+		if !slices.Contains(d.setup.Local.Each(), k) {
+			if err := join(slug(k), b, false); err != nil {
+				return err
+			}
+			continue
+		}
+		for g, x := range d.setup.System.Groups {
+			for _, m := range x.Members {
+				if slices.Contains(x.Agent.Capabilities, k) {
+					if err := join(slug(k)+"-"+spec.Member(g, m), d.setup.Local.For(d.setup.System, m).Capabilities[k], true); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	for k, a := range d.setup.Local.People {
+		if err := d.invite(ctx, status.Project, "@"+k, a.Native["email"].(string)); err != nil {
 			return err
 		}
 	}
@@ -173,6 +241,38 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 			return err
 		}
 	}
+	d.project = status.Project
+	if err := d.apply(ctx, system); err != nil {
+		return err
+	}
+	on, err := d.status(ctx)
+	if err != nil {
+		return err
+	}
+	for k := range d.setup.System.Agents {
+		if !on[d.agents[k]] {
+			if err := d.Start(ctx, k); err != nil {
+				return err
+			}
+		}
+	}
+	return d.running(ctx)
+}
+
+// invite gives a person an account with the smallest role in the project.
+func (d *Driver) invite(ctx context.Context, project, who, email string) error {
+	var out struct{ Invite struct{ ID string } }
+	if err := d.call(ctx, http.MethodPost, "/projects/"+url.PathEscape(project)+"/members/invites", obj{"email": email, "role": "viewer"}, &out); err != nil {
+		return err
+	}
+	token, account := url.QueryEscape(out.Invite.ID), obj{"email": email, "password": rand.Text()}
+	d.people[who] = browser()
+	return errors.Join(d.as(ctx, who, http.MethodPost, "/auth/register?invite="+token, account, nil),
+		d.as(ctx, who, http.MethodPost, "/auth/login", account, nil), d.as(ctx, who, http.MethodPost, "/invites/"+token+"/accept", nil, nil))
+}
+
+// apply makes the system what the document says.
+func (d *Driver) apply(ctx context.Context, system []byte) error {
 	in := obj{"document": string(system)}
 	var plan struct {
 		Base     int
@@ -193,33 +293,29 @@ func (d *Driver) deploy(ctx context.Context, system []byte) error {
 		return err
 	}
 	d.agents = now.Agents
-	running := func() (map[int64]bool, error) {
-		var list []struct {
-			ID     int64
-			Status string
-		}
-		err := d.call(ctx, http.MethodGet, "/agents?project_id="+url.QueryEscape(status.Project), nil, &list)
-		out := map[int64]bool{}
-		for _, a := range list {
-			out[a.ID] = a.Status == "running"
-		}
-		return out, err
+	return nil
+}
+
+// status says which agents run.
+func (d *Driver) status(ctx context.Context) (map[int64]bool, error) {
+	var list []struct {
+		ID     int64
+		Status string
 	}
-	on, err := running()
-	if err != nil {
-		return err
+	err := d.call(ctx, http.MethodGet, "/agents?project_id="+url.QueryEscape(d.project), nil, &list)
+	out := map[int64]bool{}
+	for _, a := range list {
+		out[a.ID] = a.Status == "running"
 	}
-	for k := range d.setup.System.Agents {
-		if !on[d.agents[k]] {
-			if err := d.Start(ctx, k); err != nil {
-				return err
-			}
-		}
-	}
+	return out, err
+}
+
+// running waits until every agent runs that the test did not stop.
+func (d *Driver) running(ctx context.Context) error {
 	return d.until(ctx, func() error {
-		on, err := running()
+		on, err := d.status(ctx)
 		for k := range d.setup.System.Agents {
-			if !on[d.agents[k]] {
+			if !on[d.agents[k]] && !d.stopped[k] {
 				err = errors.Join(err, fmt.Errorf("%s does not run", k))
 			}
 		}
@@ -269,6 +365,17 @@ func (d *Driver) Close() error {
 }
 
 func (d *Driver) call(ctx context.Context, method, path string, in, out any) error {
+	return d.as(ctx, spec.Owner, method, path, in, out)
+}
+
+// as makes a call with the account of a person.
+func (d *Driver) as(ctx context.Context, who, method, path string, in, out any) error {
+	client := d.client
+	if who != spec.Owner {
+		if client = d.people[who]; client == nil {
+			return fmt.Errorf("%s has no account", who)
+		}
+	}
 	raw, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, method, d.base+path, bytes.NewReader(raw))
 	if err != nil {
@@ -276,7 +383,7 @@ func (d *Driver) call(ctx context.Context, method, path string, in, out any) err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Setup-Token", d.token)
-	res, err := d.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -294,27 +401,102 @@ func (d *Driver) call(ctx context.Context, method, path string, in, out any) err
 	return json.Unmarshal(body, out)
 }
 
-func (d *Driver) Send(ctx context.Context, agent, text string) error {
-	return d.call(ctx, http.MethodPost, fmt.Sprintf("%s/interactions?agent_id=%d", d.system, d.agents[agent]), obj{"action": "receive", "key": rand.Text(), "agent": agent, "message": text}, nil)
+// id also finds the agents that others added.
+func (d *Driver) id(ctx context.Context, agent string) (int64, error) {
+	if id := d.agents[agent]; id != 0 {
+		return id, nil
+	}
+	var now struct {
+		Agents map[string]int64 `json:"agent_ids"`
+	}
+	if err := d.call(ctx, http.MethodGet, d.system+"/runtime", nil, &now); err != nil {
+		return 0, err
+	}
+	if now.Agents[agent] == 0 {
+		return 0, fmt.Errorf("no agent %s", agent)
+	}
+	d.agents = now.Agents
+	return now.Agents[agent], nil
+}
+
+func (d *Driver) Send(ctx context.Context, m spec.Message) error {
+	in := obj{"action": "receive", "key": rand.Text(), "agent": m.To, "message": m.Message}
+	if m.Conversation != "" {
+		in["conversation"] = m.Conversation
+	}
+	return d.call(ctx, http.MethodPost, d.system+"/interactions", in, nil)
 }
 func (d *Driver) Stop(ctx context.Context, agent string) error { return d.power(ctx, agent, "stop") }
 func (d *Driver) Start(ctx context.Context, agent string) error {
 	return d.power(ctx, agent, "start")
 }
 func (d *Driver) power(ctx context.Context, agent, action string) error {
-	return d.call(ctx, http.MethodPost, fmt.Sprintf("/agents/%d/%s", d.agents[agent], action), nil, nil)
+	id, err := d.id(ctx, agent)
+	if err != nil {
+		return err
+	}
+	d.stopped[agent] = action == "stop"
+	return d.call(ctx, http.MethodPost, fmt.Sprintf("/agents/%d/%s", id, action), nil, nil)
 }
 func (d *Driver) Trigger(ctx context.Context, name string) error {
-	return d.call(ctx, http.MethodPost, d.system+"/schedules", obj{"trigger": name}, nil)
+	err := d.call(ctx, http.MethodPost, d.system+"/schedules", obj{"trigger": name}, nil)
+	if err != nil && strings.Contains(err.Error(), "the work of the time before is still open") {
+		return nil // At its time, Apteva skips it without a word.
+	}
+	return err
 }
-func (d *Driver) Event(context.Context, spec.NewEvent) error { return conformance.ErrUnsupported }
+
+// Event calls the addresses that a service would have for this event: one for
+// each trigger that listens to the connection.
+func (d *Driver) Event(ctx context.Context, e spec.NewEvent) error {
+	name := slug(e.Capability)
+	if slices.Contains(d.setup.Local.Each(), e.Capability) {
+		if e.Agent == "" {
+			for _, k := range slices.Sorted(maps.Keys(d.setup.System.Groups)) {
+				if g := d.setup.System.Groups[k]; slices.Contains(g.Agent.Capabilities, e.Capability) && len(g.Members) > 0 {
+					e.Agent = g.Members[0]
+				}
+			}
+		}
+		name += "-" + spec.Member(d.setup.System.GroupOf(e.Agent), e.Agent)
+	}
+	var connections []struct {
+		ID   int64
+		Name string
+	}
+	var listening []struct {
+		Connection int64  `json:"connection_id"`
+		Path       string `json:"webhook_path"`
+	}
+	project := "?project_id=" + url.QueryEscape(d.project)
+	if err := errors.Join(d.call(ctx, http.MethodGet, "/connections"+project, nil, &connections), d.call(ctx, http.MethodGet, "/subscriptions"+project, nil, &listening)); err != nil {
+		return err
+	}
+	for _, c := range connections {
+		for _, x := range listening {
+			if c.Name != name || x.Connection != c.ID {
+				continue
+			}
+			raw, _ := json.Marshal(e.Payload)
+			res, err := http.Post(strings.TrimSuffix(d.base, "/api")+"/webhooks/"+x.Path+"?event="+url.QueryEscape(e.Name), "application/json", bytes.NewReader(raw))
+			if err != nil {
+				return err
+			}
+			_ = res.Body.Close()
+			if res.StatusCode >= 500 {
+				return fmt.Errorf("Apteva: event %s: %s", e.Name, res.Status)
+			}
+		}
+	}
+	return nil
+}
 
 type interaction struct {
-	ID, Action, From, To, Message string
-	Parent                        string `json:"parent_id"`
-	User                          int64  `json:"user_id"`
-	Approval                      *struct{ Capability, Tool string }
-	App                           string
+	ID, Action, From, To, Message, Conversation string
+	Parent                                      string `json:"parent_id"`
+	User                                        int64  `json:"user_id"`
+	Approval                                    *struct{ Capability, Tool string }
+	App                                         string
 }
 
 // requests are the questions that wait for the owner.
@@ -334,26 +516,28 @@ func (d *Driver) Held(ctx context.Context) ([]conformance.Held, error) {
 		for k, c := range d.setup.System.Capabilities {
 			for name := range c.Tools {
 				if slug(k) == x.Approval.Capability && d.setup.Local.ToolName(k, name) == x.Approval.Tool {
-					out = append(out, conformance.Held{ID: x.ID, Agent: x.From, Tool: name})
+					out = append(out, conformance.Held{ID: x.ID, Agent: x.From, Tool: name, Conversation: x.Conversation})
 				}
 			}
 		}
 	}
 	return out, err
 }
-func (d *Driver) Decide(ctx context.Context, h conformance.Held, allow bool) error {
-	return d.call(ctx, http.MethodPost, d.system+"/requests", obj{"id": h.ID, "decision": map[bool]string{true: "approve", false: "reject"}[allow]}, nil)
+func (d *Driver) Decide(ctx context.Context, as string, h conformance.Held, allow bool) error {
+	return d.as(ctx, as, http.MethodPost, d.system+"/requests", obj{"id": h.ID, "decision": map[bool]string{true: "approve", false: "reject"}[allow]}, nil)
 }
-func (d *Driver) Answer(ctx context.Context, agent, text string) error {
+func (d *Driver) Answer(ctx context.Context, as string, m spec.Message) error {
 	list, err := d.requests(ctx)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(list, func(x interaction) bool { return x.From == agent && x.Approval == nil })
+	i := slices.IndexFunc(list, func(x interaction) bool {
+		return x.From == m.To && x.Conversation == m.Conversation && x.Approval == nil
+	})
 	if i < 0 {
-		return fmt.Errorf("%s asked nothing", agent)
+		return fmt.Errorf("%s asked nothing", m.To)
 	}
-	return d.call(ctx, http.MethodPost, d.system+"/requests", obj{"id": list[i].ID, "message": text}, nil)
+	return d.as(ctx, as, http.MethodPost, d.system+"/requests", obj{"id": list[i].ID, "message": m.Message}, nil)
 }
 
 func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
@@ -369,8 +553,14 @@ func (d *Driver) Seen(ctx context.Context) ([]conformance.Said, error) {
 	}
 	var out []conformance.Said
 	for _, x := range page.Interactions {
-		if x.Approval == nil && (x.To == spec.Owner || x.Action == "reply" && mine[x.Parent]) {
-			out = append(out, conformance.Said{Agent: x.From, Text: x.Message, Question: x.Action == "request"})
+		who := x.To
+		if x.Action == "reply" && mine[x.Parent] {
+			who = spec.Owner
+		} else if _, person := d.people[who]; !person && who != spec.Owner {
+			continue
+		}
+		if x.Approval == nil {
+			out = append(out, conformance.Said{Agent: x.From, Text: x.Message, Person: who, Conversation: x.Conversation, Question: x.Action == "request"})
 		}
 	}
 	return out, nil
@@ -405,32 +595,46 @@ func message(p conformance.Prompt, text string) string {
 	return ""
 }
 
-var waits = regexp.MustCompile(`needs the approval of the owner[^(]*\(request (\w+)\)`)
+var waits = regexp.MustCompile(`needs the approval of [^(]*\(request (\w+)\)`)
+
+var conversation = regexp.MustCompile(`"conversation":\s*"([^"]+)"`)
+
+// thread is the conversation in which an agent decides now.
+func thread(agent string, p conformance.Prompt) string {
+	for _, text := range p.Messages {
+		if x := conversation.FindStringSubmatch(text); x != nil && strings.Contains(text, "[system interaction] ") {
+			return agent + " " + x[1]
+		}
+	}
+	return agent
+}
 
 // decided plays the part of the model in an approval. Apteva ends a call that
 // needs a decision, and tells the agent to repeat it after a yes.
 func (d *Driver) decided(agent string, p conformance.Prompt) (next conformance.Native, wait bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	call, ok := d.asked[agent]
+	q, ok := d.asked[thread(agent, p)]
 	if !ok {
 		return next, false
 	}
 	all := strings.Join(p.Messages, "\n")
 	ids := waits.FindAllStringSubmatch(all, -1)
-	if ids == nil {
-		delete(d.asked, agent)
+	if ids == nil || d.repeated[ids[len(ids)-1][1]] {
+		delete(d.asked, thread(agent, p))
 		return next, false
 	}
 	for _, part := range strings.Split(all, "[system interaction] ")[1:] {
 		body, _, _ := strings.Cut(part, "\n")
 		if strings.Contains(body, ids[len(ids)-1][1]) && strings.Contains(body, `"decision"`) {
-			delete(d.asked, agent)
-			call.Again = true
-			return call, strings.Contains(body, `"approve"`)
+			delete(d.asked, thread(agent, p))
+			q.call.Again = true
+			d.repeated[ids[len(ids)-1][1]] = true
+			return q.call, strings.Contains(body, `"approve"`)
 		}
 	}
-	return conformance.Native{Text: "I wait for the owner.", Again: true}, true
+	// Something else can go on.
+	return conformance.Native{Text: "I wait for the owner.", Again: true}, p.Cause == "" || p.Cause == q.cause
 }
 
 func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conformance.Native, error) {
@@ -447,6 +651,19 @@ func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conf
 		}
 		return conformance.Native{Tool: "apteva-system_system_" + tool, Args: args}, nil
 	}
+	give := func(tool string, x spec.Outgoing) (conformance.Native, error) {
+		more := obj{}
+		if x.Title != "" {
+			more["title"] = x.Title
+		}
+		if x.Urgent {
+			more["urgent"] = true
+		}
+		if x.Expires != "" {
+			more["expires"] = x.Expires
+		}
+		return use(tool, x.To, x.Message, more)
+	}
 	switch {
 	case a.Reply != nil:
 		outcome := map[bool]string{true: "failed", false: "completed"}[a.Reply.Failed]
@@ -456,16 +673,57 @@ func (d *Driver) Native(agent string, a spec.Action, p conformance.Prompt) (conf
 		}
 		return use("reply", "", a.Reply.Message, more)
 	case a.Send != nil:
-		return use("send", a.Send.To, a.Send.Message, nil)
+		return give("send", *a.Send)
 	case a.Request != nil:
-		return use("request", a.Request.To, a.Request.Message, nil)
+		return give("request", *a.Request)
 	case a.Delegate != nil:
-		return use("delegate", a.Delegate.To, a.Delegate.Message, obj{"title": a.Delegate.Title})
+		return give("delegate", *a.Delegate)
+	case a.Add != nil:
+		args := obj{"name": a.Add.Name}
+		for k, v := range map[string]string{"agent": a.Add.Agent, "about": a.Add.About, "instructions": a.Add.Instructions} {
+			if v != "" {
+				args[k] = v
+			}
+		}
+		if len(a.Add.Capabilities) > 0 {
+			args["capabilities"] = a.Add.Capabilities
+		}
+		return conformance.Native{Tool: "apteva-system_system_add_agent", Args: args}, nil
+	case a.Drop != "":
+		return conformance.Native{Tool: "apteva-system_system_remove_agent", Args: obj{"agent": a.Drop, "reason": "It is no longer needed."}}, nil
+	case a.Cancel != "":
+		var page struct {
+			Items []struct{ ID, Title string }
+		}
+		if err := d.call(context.Background(), http.MethodGet, d.system+"/work", nil, &page); err != nil {
+			return conformance.Native{}, err
+		}
+		for _, x := range page.Items {
+			if x.Title == a.Cancel {
+				return conformance.Native{Tool: "apteva-system_system_work_update", Args: obj{"action": "cancel", "id": x.ID, "reason": "It is no longer needed."}}, nil
+			}
+		}
+		return conformance.Native{}, fmt.Errorf("no work %q", a.Cancel)
+	case a.AsOwner != nil:
+		list, err := d.requests(context.Background())
+		if err != nil {
+			return conformance.Native{}, err
+		}
+		for _, x := range list {
+			if x.From == a.AsOwner.To {
+				return use("reply", "", a.AsOwner.Message, obj{"parent_id": x.ID, "outcome": "completed"})
+			}
+		}
+		return conformance.Native{}, fmt.Errorf("%s asked nothing", a.AsOwner.To)
 	case a.Call != nil:
-		name := slug(a.Call.Capability) + "_" + d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool)
+		name := slug(a.Call.Capability)
+		if g := d.setup.System.GroupOf(agent); g != "" && slices.Contains(d.setup.Local.Each(), a.Call.Capability) {
+			name += "-" + spec.Member(g, agent)
+		}
+		name += "_" + d.setup.Local.ToolName(a.Call.Capability, a.Call.Tool)
 		n := conformance.Native{Tool: name, Args: a.Call.Input}
 		d.mu.Lock()
-		d.asked[agent] = n
+		d.asked[thread(agent, p)] = question{n, p.Cause}
 		d.mu.Unlock()
 		return n, nil
 	}

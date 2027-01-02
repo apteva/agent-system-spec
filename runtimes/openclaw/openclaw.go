@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	spec "github.com/apteva/agent-system-spec"
 )
@@ -38,15 +39,21 @@ func Build(sys spec.System, l spec.Local, dir string) (map[string][]byte, error)
 // compose also builds a system on OpenClaw as it comes: with its own tools,
 // skills, plugins and workspace files.
 func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][]byte, error) {
+	// A single instant cannot be expressed as a recurring cron job.
+	for k, t := range sys.Triggers {
+		if t.Schedule != nil && t.Schedule.Once != "" {
+			return nil, fmt.Errorf("trigger %s: one-time schedules are unsupported by this adapter", k)
+		}
+	}
 	if err := spec.Blocked(Runtime().Compare(sys, l)); err != nil {
 		return nil, err
 	}
 	out := map[string][]byte{}
 	servers, providers, entries, rules := obj{}, obj{}, obj{}, obj{}
-	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
-		b, c := l.Capabilities[k], sys.Capabilities[k]
+	connect := func(k, name string, b spec.Binding) error {
+		c := sys.Capabilities[k]
 		if b.MCP == nil {
-			return nil, fmt.Errorf("capabilities.%s: OpenClaw needs an MCP server", k)
+			return fmt.Errorf("capabilities.%s: OpenClaw needs an MCP server", k)
 		}
 		s := obj{}
 		if b.MCP.URL != "" {
@@ -69,7 +76,16 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 			slices.Sort(include)
 			s["toolFilter"] = obj{"include": include}
 		}
-		servers[k] = s
+		servers[name] = s
+		return nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(sys.Capabilities)) {
+		if slices.Contains(l.Each(), k) {
+			continue
+		}
+		if err := connect(k, k, l.Capabilities[k]); err != nil {
+			return nil, err
+		}
 	}
 	names := slices.Sorted(maps.Keys(sys.Agents))
 	for i, k := range names {
@@ -100,17 +116,47 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 		if a.Communication != nil {
 			c = *a.Communication
 		}
-		workers := append(slices.Clone(c.Request), c.Delegate...)
-		slices.Sort(workers)
-		workers = list(slices.Compact(workers))
-		allow, open, tools := []string{"sessions_send", "sessions_spawn", "sessions_yield"}, []string{}, obj{}
+		// everybody replaces a group by its other agents.
+		everybody := func(names []string) []string {
+			out := []string{}
+			for _, n := range names {
+				if g, ok := sys.Groups[n]; ok {
+					out = append(out, g.Members...)
+				} else {
+					out = append(out, n)
+				}
+			}
+			slices.Sort(out)
+			return slices.DeleteFunc(slices.Compact(out), func(n string) bool { return n == k })
+		}
+		allow, open, tools := []string{}, []string{}, obj{}
+		if len(c.Send) > 0 {
+			allow = append(allow, "send_message")
+		}
+		if len(c.Request) > 0 {
+			allow = append(allow, "ask", "cancel")
+		}
+		if len(c.Delegate) > 0 {
+			allow = append(allow, "hand_over", "cancel")
+		}
+		// Somebody can give it work while it does something else.
+		answers := takesWork(sys, k)
+		if answers {
+			allow = append(allow, "reply", "tell_owner")
+		}
 		for _, cap := range a.Capabilities {
+			server := serverName(sys, l, k, cap)
+			if server != cap {
+				if err := connect(cap, server, l.For(sys, k).Capabilities[cap]); err != nil {
+					return nil, err
+				}
+			}
 			if len(sys.Capabilities[cap].Tools) == 0 {
-				open = append(open, cap)
-				allow = append(allow, cap+"__*")
+				open = append(open, server)
+				allow = append(allow, server+"__*")
 			}
 			for name := range sys.Capabilities[cap].Tools {
-				full := cap + "__" + l.ToolName(cap, name)
+				full := server + "__" + l.ToolName(cap, name)
 				tools[full] = sys.Effect(k, cap, name)
 				if tools[full] != "deny" {
 					allow = append(allow, full)
@@ -118,26 +164,30 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 			}
 		}
 		slices.Sort(allow)
-		rules[k] = obj{"send": list(c.Send), "request": list(c.Request), "delegate": list(c.Delegate), "tools": tools, "open": open}
+		// OpenClaw runs no agent whose list allows nothing that exists.
+		access := obj{"allow": slices.Compact(allow)}
+		if len(allow) == 0 {
+			access = obj{"deny": []string{"*"}}
+		}
+		rules[k] = obj{"send": append(list(c.Send), everybody(c.Send)...), "request": append(list(c.Request), everybody(c.Request)...), "delegate": append(list(c.Delegate), everybody(c.Delegate)...), "tools": tools, "open": open, "answers": answers}
 		if a.Result != nil {
 			rules[k].(obj)["result"] = a.Result
 		}
 		entry := obj{
 			"name": a.Name, "workspace": filepath.Join(dir, "workspace", k), "model": m.Provider + "/" + m.Model,
-			"tools":     obj{"allow": allow, "agentToAgent": obj{"send": list(c.Send)}},
-			"subagents": obj{"allowAgents": workers, "requireAgentId": true, "delegateToolsTo": workers, "delegateToolsWithoutOwnAllowlist": true},
-			"skills":    []string{},
+			"tools":  access,
+			"skills": []string{},
 		}
 		if full {
 			rules[k].(obj)["full"] = true
 			delete(entry, "tools")
 			delete(entry, "skills")
-			entry["subagents"] = obj{"allowAgents": append(slices.Clone(workers), k)}
+			entry["subagents"] = obj{"allowAgents": []string{k}}
 		}
 		if a.Description != "" {
 			entry["description"] = a.Description
 		}
-		if k == sys.Entry || sys.Entry == "" && i == 0 {
+		if g := sys.Groups[sys.Entry].Members; k == sys.Entry || sys.Entry == "" && i == 0 || len(g) > 0 && k == g[0] {
 			entry["default"] = true
 		}
 		entries[k] = entry
@@ -152,16 +202,22 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 			return nil, err
 		}
 	}
+	// The memory of OpenClaw writes notes from long conversations to files that
+	// all conversations of the agent share. It loads even if allow omits it.
 	config := obj{
 		"gateway": obj{"mode": "local", "bind": "loopback", "auth": obj{"mode": "token", "token": "${OPENCLAW_GATEWAY_TOKEN}"}, "http": obj{"endpoints": obj{"chatCompletions": obj{"enabled": true}}}},
 		"agents":  obj{"defaults": obj{"skipBootstrap": true, "heartbeat": obj{"every": "0m"}}, "entries": entries},
-		"tools":   obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
-		"mcp":     obj{"servers": servers},
-		"plugins": obj{"allow": []string{"agent-system-guard"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules}}}},
+		// A message of the owner must not end up in work for another agent, or its
+		// answer would go there. The guard brings urgent messages in by itself.
+		"messages": obj{"queue": obj{"mode": "followup"}},
+		"tools":    obj{"profile": "full", "toolSearch": false, "codeMode": false, "sessions": obj{"visibility": "tree"}},
+		"mcp":      obj{"servers": servers},
+		"plugins":  obj{"allow": []string{"agent-system-guard"}, "slots": obj{"memory": "none"}, "load": obj{"paths": []string{filepath.Join(dir, "guard")}}, "entries": obj{"agent-system-guard": obj{"enabled": true, "hooks": obj{"allowConversationAccess": true}, "config": obj{"agents": rules, "groups": groups(sys), "schedules": schedules(sys), "events": events(sys)}}}},
 	}
 	if full {
 		delete(config["agents"].(obj), "defaults")
 		delete(config["plugins"].(obj), "allow")
+		delete(config["plugins"].(obj), "slots")
 		config["tools"] = obj{"profile": "full"}
 	}
 	if len(providers) > 0 {
@@ -170,6 +226,109 @@ func compose(sys spec.System, l spec.Local, dir string, full bool) (map[string][
 	b, err := json.MarshalIndent(config, "", "  ")
 	out["openclaw.json"] = append(b, '\n')
 	return out, err
+}
+
+// serverName is the MCP server of a capability for one agent. The agents of a
+// group can have one each.
+func serverName(sys spec.System, l spec.Local, agent, capability string) string {
+	if !slices.Contains(l.Each(), capability) {
+		return capability
+	}
+	return capability + "-" + spec.Member(sys.GroupOf(agent), agent)
+}
+
+// takesWork says whether an agent can get work or questions from others, or
+// something urgent from a trigger. Its last answer is then not always for the owner.
+func takesWork(sys spec.System, agent string) bool {
+	is := func(n string) bool { return n == agent || slices.Contains(sys.Groups[n].Members, agent) }
+	for k := range sys.Agents {
+		if c := sys.Agent(k).Communication; c != nil && k != agent && (slices.ContainsFunc(c.Request, is) || slices.ContainsFunc(c.Delegate, is)) {
+			return true
+		}
+	}
+	for _, t := range sys.Triggers {
+		if t.Urgent && is(t.Agent) {
+			return true
+		}
+	}
+	return false
+}
+
+func groups(sys spec.System) obj {
+	out := obj{}
+	for k, g := range sys.Groups {
+		out[k] = list(g.Members)
+	}
+	return out
+}
+
+// events lists what the guard does with the events that a service reports.
+func events(sys spec.System) []any {
+	out := []any{}
+	for _, k := range slices.Sorted(maps.Keys(sys.Triggers)) {
+		if t := sys.Triggers[k]; t.Event != nil && !t.Paused {
+			out = append(out, obj{"name": k, "agent": t.Agent, "title": t.Title, "message": t.Message, "conversation": t.Conversation, "urgent": t.Urgent,
+				"capability": t.Event.Capability, "names": t.Event.Names, "match": t.Event.Match})
+		}
+	}
+	return out
+}
+
+// schedules lists the jobs of the OpenClaw scheduler, which the guard adds when
+// OpenClaw starts.
+func schedules(sys spec.System) []any {
+	out := []any{}
+	for _, k := range slices.Sorted(maps.Keys(sys.Triggers)) {
+		t := sys.Triggers[k]
+		if t.Schedule == nil {
+			continue
+		}
+		times, zone := cron(*t.Schedule)
+		out = append(out, obj{"name": k, "agent": t.Agent, "title": t.Title, "message": t.Message, "urgent": t.Urgent, "paused": t.Paused, "cron": times, "timezone": zone})
+	}
+	return out
+}
+
+// cron returns the cron expressions of a schedule and their time zone. L is the
+// last day of a month.
+func cron(s spec.Schedule) ([]string, string) {
+	zone := s.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
+	hour, minute := 0, 0
+	_, _ = fmt.Sscanf(s.At, "%d:%d", &hour, &minute)
+	at := fmt.Sprintf("%d %d", minute, hour)
+	switch {
+	case strings.HasSuffix(s.Every, "m"):
+		return []string{"*/" + strings.TrimSuffix(s.Every, "m") + " * * * *"}, "UTC"
+	case s.Every == "hour":
+		// OpenClaw leaves out the hour that comes twice when clocks go back. UTC
+		// has none. Only the minutes of the zone matter here.
+		if place, err := time.LoadLocation(zone); err == nil {
+			_, winter := time.Date(2027, 1, 1, 0, 0, 0, 0, place).Zone()
+			_, summer := time.Date(2027, 7, 1, 0, 0, 0, 0, place).Zone()
+			if (winter-summer)%3600 == 0 {
+				minute, zone = ((minute-winter/60)%60+60)%60, "UTC"
+			}
+		}
+		return []string{fmt.Sprintf("%d * * * *", minute)}, zone
+	case s.Every == "week":
+		var days []string
+		for i, d := range spec.Weekdays {
+			if slices.Contains(s.On, d) {
+				days = append(days, fmt.Sprint((i+1)%7))
+			}
+		}
+		return []string{at + " * * " + strings.Join(days, ",")}, zone
+	case s.Every == "month" && s.Day == 31:
+		return []string{at + " L * *"}, zone
+	case s.Every == "month" && s.Day > 28:
+		return []string{fmt.Sprintf("%s %d 1,3-12 *", at, s.Day), at + " L 2 *"}, zone
+	case s.Every == "month":
+		return []string{fmt.Sprintf("%s %d * *", at, s.Day)}, zone
+	}
+	return []string{at + " * * *"}, zone
 }
 
 // list keeps an empty list visible in JSON.
@@ -183,15 +342,19 @@ func instructions(sys spec.System, k string) string {
 	c := a.Communication
 	if c != nil && len(c.Send)+len(c.Request)+len(c.Delegate) > 0 {
 		b.WriteString("\n\n## Your team\n")
-		people := func(names []string, how string) {
+		people := func(names []string, how, reach string) {
 			for _, n := range names {
 				x := sys.Agent(n)
+				if g, ok := sys.Groups[n]; ok {
+					fmt.Fprintf(&b, "\n- `%s`, a group of %d agents that are alike: %s %s", n, len(g.Members), how, reach)
+					continue
+				}
 				fmt.Fprintf(&b, "\n- %s (`%s`): %s%s", x.Name, n, how, map[bool]string{true: "", false: " " + x.Description}[x.Description == ""])
 			}
 		}
-		people(c.Send, "tell something with `sessions_send` and `timeoutSeconds: 0`.")
-		people(c.Request, "ask something with `sessions_spawn`, without a `label`. The answer arrives as a message.")
-		people(c.Delegate, "hand over work with `sessions_spawn`, with a short title as `label`. The result arrives as a message.")
+		people(c.Send, "tell something with `send_message`.", "All of them get it.")
+		people(c.Request, "ask with `ask`.", "The one with the least work gets it.")
+		people(c.Delegate, "give work with `hand_over`.", "The one with the least work gets it.")
 	}
 	// OpenClaw tells every agent the folder it runs in.
 	b.WriteString("\n\n## Names\n\nThe workspace folder belongs to the program that runs you. Pass on the names of documents and files exactly as you got them.")

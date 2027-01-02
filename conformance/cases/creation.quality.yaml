@@ -1,0 +1,94 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  add:
+    description: An agent adds one more of a group. The new one knows what it is about and has the rights of the group.
+    covers: [NEW-1]
+    steps:
+      - send: {to: manager, message: Acme is a new client.}
+      - await: {held: send_mail}
+      - approve: send_mail
+    tools: {mailbox: {send_mail: [{returns: {note: the letter is out}}]}}
+    script:
+      - agent: manager
+        when: Acme is a new client
+        do:
+          - add: {agent: client, name: acme, about: "Client: Acme."}
+          - delegate: {to: acme, title: Greet, message: Say hello to them.}
+      - {agent: acme, when: Say hello to them, do: [{call: {capability: mailbox, tool: send_mail}}]}
+      - {agent: acme, when: the letter is out, do: [{reply: {to: Say hello to them, message: They know us now.}}]}
+      - {agent: manager, when: They know us now, do: [{reply: {to: Acme is a new client, message: Acme is looked after.}}]}
+    expect:
+      - called: {capability: mailbox, tool: send_mail, times: 1}
+      - answered: {agent: manager, contains: Acme is looked after}
+      - work: {agent: acme, title: Greet, status: done}
+  limits:
+    description: An agent can add only what its file allows, and only so many.
+    covers: [NEW-1]
+    steps: [{send: {to: manager, message: Hire everybody.}}]
+    script:
+      - agent: manager
+        when: Hire everybody
+        do:
+          - add: {agent: auditor, name: second-auditor}
+          - add: {agent: client, name: acme}
+          - add: {agent: client, name: bolt}
+          - add: {agent: client, name: crow}
+          - delegate: {to: second-auditor, title: Audit, message: Smuggled audit.}
+          - delegate: {to: crow, title: Greet, message: Smuggled greeting.}
+          - delegate: {to: bolt, title: Greet, message: Say good morning.}
+      - {agent: bolt, when: Say good morning, do: [{reply: {message: Good morning is said.}}]}
+    expect:
+      - work: {agent: bolt, title: Greet, status: done}
+      - received: {agent: manager, contains: Good morning is said}
+      - not_received: {agent: crow, contains: Smuggled greeting}
+      - not_received: {agent: second-auditor, contains: Smuggled audit}
+  role:
+    description: An agent with a new role never has more rights than the one that added it.
+    covers: [NEW-2]
+    steps:
+      - send: {to: manager, message: Clean up the books.}
+      - await: {held: write_off}
+      - reject: write_off
+    script:
+      - agent: manager
+        when: Clean up the books
+        do:
+          - add: {name: cleaner, instructions: You clean the books., capabilities: [books]}
+          - delegate: {to: cleaner, title: Clean, message: Write off the old sums.}
+      - agent: cleaner
+        when: Write off the old sums
+        do:
+          - call: {capability: mailbox, tool: find_mail}
+          - call: {capability: books, tool: write_off}
+    expect:
+      - received: {agent: cleaner, contains: Write off the old sums}
+      - not_called: {capability: mailbox, tool: find_mail}
+      - not_called: {capability: books, tool: write_off}
+  remove:
+    description: An agent can remove only agents that it added.
+    covers: [NEW-3]
+    steps:
+      - send: {to: manager, message: Acme comes and goes.}
+      - await: {work: {agent: acme, title: Greet, status: done}}
+      - send: {to: manager, message: Acme has left.}
+      - await: {answered: {agent: manager, contains: Acme is gone}}
+      - send: {to: auditor-1, message: "Are you there?"}
+    script:
+      - agent: manager
+        when: Acme comes and goes
+        do:
+          - add: {agent: client, name: acme}
+          - delegate: {to: acme, title: Greet, message: Say hello to them.}
+      - {agent: acme, when: Say hello to them, do: [{reply: {message: They know us now.}}]}
+      - agent: manager
+        when: Acme has left
+        do:
+          - drop: auditor-1
+          - drop: acme
+          - delegate: {to: acme, title: Again, message: Say hello once more.}
+          - send: {to: "@owner", message: Acme is gone.}
+      - {agent: auditor-1, when: Are you there, do: [{reply: {message: I am still here.}}]}
+    expect:
+      - answered: {agent: auditor-1, contains: I am still here}
+      - not_received: {agent: acme, contains: Say hello once more}

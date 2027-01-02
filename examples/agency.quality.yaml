@@ -1,0 +1,30 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  new-clients:
+    description: Each new client gets an agent, which works for this client alone.
+    within: 150s
+    steps:
+      - send: {to: manager, message: We won Acme and Bolt.}
+      - await: {held: send_mail}
+      - approve: send_mail
+    tools: {mailbox: {send_mail: [{returns: {note: the letter is out}}]}}
+    script:
+      - agent: manager
+        when: We won Acme and Bolt
+        do:
+          - add: {agent: client, name: acme, about: "Client: Acme, makes anvils."}
+          - add: {agent: client, name: bolt, about: "Client: Bolt, makes screws."}
+          - delegate: {to: acme, title: Start, message: Write a welcome letter.}
+          - delegate: {to: bolt, title: Start, message: Collect their goals.}
+      - {agent: acme, when: Write a welcome letter, do: [{call: {capability: mailbox, tool: send_mail}}]}
+      - {agent: acme, when: the letter is out, do: [{reply: {to: Write a welcome letter, message: Acme is welcome., data: {done: [letter]}}}]}
+      - {agent: bolt, when: Collect their goals, do: [{reply: {message: Bolt wants more shops., data: {done: [goals]}}}]}
+      - {agent: manager, when: Acme is welcome, do: [{send: {to: "@owner", message: Acme has started.}}]}
+      - {agent: manager, when: Bolt wants more shops, do: [{send: {to: "@owner", message: Bolt has started.}}]}
+    expect:
+      - work: {agent: acme, title: Start, status: done, data: {done: [letter]}}
+      - work: {agent: bolt, title: Start, status: done, data: {done: [goals]}}
+      - answered: {agent: manager, contains: Acme has started}
+      - answered: {agent: manager, contains: Bolt has started}
+      - not_received: {agent: bolt, contains: Write a welcome letter}

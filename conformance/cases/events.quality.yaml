@@ -1,0 +1,17 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  match:
+    description: An agent hears only about the events that its trigger names.
+    covers: [TRIG-4]
+    steps:
+      - event: {capability: archive, name: document.deleted, payload: {folder: invoices, name: gone.pdf}}
+      - event: {capability: archive, name: document.created, payload: {folder: letters, name: letter.pdf}}
+      - event: {capability: archive, name: document.created, payload: {folder: invoices, name: bill.pdf}}
+    script:
+      - {agent: clerk, when: A new invoice is in the archive, do: [{reply: {message: The invoice is fine.}}]}
+    expect:
+      - work: {agent: clerk, title: Check invoice, status: done, times: 1}
+      - received: {agent: clerk, contains: bill.pdf}
+      - not_received: {agent: clerk, contains: letter.pdf}
+      - not_received: {agent: clerk, contains: gone.pdf}

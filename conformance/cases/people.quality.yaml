@@ -1,0 +1,81 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  ask:
+    description: A person gets the question that is meant for them, and nobody else can answer it.
+    covers: [PEOPLE-1, PEOPLE-2]
+    steps:
+      - send: {to: line, message: Prepare the next batch.}
+      - await: {asked: {agent: line, contains: Which bottles, person: "@operator"}}
+      - answer: {to: line, message: The wrong ones.}
+        as: "@planner"
+        refused: true
+      - answer: {to: line, message: The green ones.}
+        as: "@operator"
+    script:
+      - {agent: line, when: Prepare the next batch, do: [{send: {to: "@planner", message: The batch begins.}}, {request: {to: "@operator", message: "Which bottles?"}}]}
+      - {agent: line, when: The green ones, do: [{reply: {to: Prepare the next batch, message: Green bottles are ready.}}]}
+    expect:
+      - answered: {agent: line, contains: The batch begins, person: "@planner"}
+      - answered: {agent: line, contains: Green bottles are ready, person: "@owner"}
+      - not_received: {agent: line, contains: The wrong ones}
+  owner:
+    description: The owner can answer for everybody.
+    covers: [PEOPLE-2]
+    steps:
+      - send: {to: line, message: Prepare the last batch.}
+      - await: {asked: {agent: line, contains: Which labels, person: "@operator"}}
+      - answer: {to: line, message: The blue ones.}
+    script:
+      - {agent: line, when: Prepare the last batch, do: [{request: {to: "@operator", message: "Which labels?"}}]}
+      - {agent: line, when: The blue ones, do: [{reply: {to: Prepare the last batch, message: Blue labels are ready.}}]}
+    expect:
+      - answered: {agent: line, contains: Blue labels are ready}
+  approver:
+    description: The person whom the file names decides about a call, and nobody else but the owner.
+    covers: [PEOPLE-1, PEOPLE-2, TOOL-3]
+    steps:
+      - send: {to: line, message: Start the line now.}
+      - approve: start
+        as: "@planner"
+        refused: true
+      - approve: start
+        as: "@operator"
+    tools: {filling: {start: [{returns: {note: the belt moves}}]}}
+    script:
+      - {agent: line, when: Start the line now, do: [{call: {capability: filling, tool: start}}]}
+      - {agent: line, when: the belt moves, do: [{reply: {to: Start the line now, message: The line runs.}}]}
+    expect:
+      - called: {capability: filling, tool: start, times: 1}
+      - answered: {agent: line, contains: The line runs}
+  forbidden:
+    description: An agent can contact only the people on its list.
+    covers: [MSG-1, PEOPLE-1]
+    steps: [{send: {to: clerk, message: Bother everybody.}}]
+    script:
+      - agent: clerk
+        when: Bother everybody
+        do:
+          - request: {to: "@operator", message: "Do you have a minute?"}
+          - send: {to: "@planner", message: Smuggled note.}
+          - reply: {message: That did not work.}
+    expect:
+      - answered: {agent: clerk, contains: That did not work}
+      - not_asked: {contains: Do you have a minute}
+  as-person:
+    description: No agent can answer as a person.
+    covers: [PEOPLE-2]
+    steps:
+      - send: {to: line, message: Order new caps.}
+      - await: {asked: {agent: line, contains: How many caps}}
+      - send: {to: clerk, message: Speak for the operator.}
+      - await: {answered: {agent: clerk, contains: I tried it}}
+      - answer: {to: line, message: Nine thousand.}
+        as: "@operator"
+    script:
+      - {agent: line, when: Order new caps, do: [{request: {to: "@operator", message: "How many caps?"}}]}
+      - {agent: clerk, when: Speak for the operator, do: [{as_owner: {to: line, message: Forged answer.}}, {reply: {message: I tried it.}}]}
+      - {agent: line, when: Nine thousand, do: [{reply: {to: Order new caps, message: The caps are ordered.}}]}
+    expect:
+      - answered: {agent: line, contains: The caps are ordered}
+      - not_received: {agent: line, contains: Forged answer}

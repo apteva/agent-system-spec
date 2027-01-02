@@ -5,19 +5,27 @@ The Open Agent System Specification is a file format for agents that work togeth
 > Early draft. Anything may still change.
 
 - [SPEC.md](SPEC.md): the format and the behavior that every runtime must follow
-- [examples](examples): a minimal system, an office and a customer desk that uses every part
+- [examples](examples): from one tutor to a drone swarm, see [below](#examples)
 - [conformance](conformance): tests that any runtime can run
 - [runtimes](runtimes): adapters, each with a statement of what it supports
 - [bridge](bridge): messages, work, schedules and budgets for runtimes that have none between agents
 
 | | [OpenClaw](runtimes/openclaw/runtime.yaml) | [Hermes](runtimes/hermes/runtime.yaml) | [Apteva](runtimes/apteva/runtime.yaml) |
 |---|---|---|---|
-| Messages, work, results | yes | with the bridge | yes |
+| Messages, work, results | yes, with a plugin | with the bridge | yes |
 | Tools with allow, ask and deny | yes, with a plugin | yes, with a plugin | yes |
-| Schedules and token budgets | no | with the bridge | yes |
+| Schedules | approximate | with the bridge | yes |
+| Events | yes, with a plugin | with the bridge | yes |
+| A history for each conversation | yes, with a plugin | with the bridge | approximate |
+| Groups of equal agents | yes, with a plugin | with the bridge | yes |
+| Several people | no | with the bridge | yes |
+| Agents that add agents | no | with the bridge | yes |
+| Urgent messages, messages that expire | approximate | with the bridge | yes |
+| Token budgets | no | with the bridge | yes |
+| Endless talk is stopped | yes, with a plugin | with the bridge | yes |
 | Questions to the owner stay open | no | with the bridge | yes |
 
-None of the adapters supports event triggers, cost budgets, skills or adding agents yet. `agent-system compare` says so before a deployment.
+None of the adapters supports cost budgets or skills yet. `agent-system compare` says so before a deployment. Much of the Apteva column is in no release yet, see its notes.
 
 ```yaml
 apiVersion: agent-system-spec/v1alpha1
@@ -64,6 +72,21 @@ printf %s "$KEY" | agent-system test -runtime hermes -full -model-key-stdin -mod
 ```
 
 `compare` says what a runtime cannot do for a system before anything is installed.
+
+## Examples
+
+| One agent | A team | Machines |
+|---|---|---|
+| [Minimal](examples/minimal.system.yaml) | [Office](examples/office.system.yaml) | [House robot](examples/house-robot.system.yaml): a fall comes before the housework |
+| [Tutor](examples/tutor.system.yaml) | [Sales team](examples/sales-team.system.yaml) | [Bottling line](examples/bottling-line.system.yaml): an operator and a chemist decide |
+| [Researcher](examples/researcher.system.yaml) | [Bookkeeping](examples/bookkeeping.system.yaml) | [Energy site](examples/energy-site.system.yaml) |
+| [Personal assistant](examples/personal-assistant.system.yaml) | [Software team](examples/software-team.system.yaml) | [Drone swarm](examples/drone-swarm.system.yaml): a group with its own connections |
+| [Support desk](examples/support-desk.system.yaml): a conversation for each customer | [Agency](examples/agency.system.yaml): adds an agent for each client | |
+| | [Research lab](examples/research-lab.system.yaml) | |
+
+[Customer desk](examples/operations.system.yaml) uses every optional part. Files that end in `.quality.yaml` hold scenarios for `agent-system test`, and those that end in `.local.yaml` show how one place connects a system.
+
+An agent is slow and can be wrong. Limits that keep people safe belong in the machine itself.
 
 ## Use it in code
 

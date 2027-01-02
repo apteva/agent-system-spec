@@ -90,6 +90,9 @@ func shape(t reflect.Type, v any, path string, tag reflect.StructTag) error {
 		for i := range t.NumField() {
 			f := t.Field(i)
 			k, optional := strings.CutSuffix(f.Tag.Get("json"), ",omitempty")
+			if k == "-" {
+				continue
+			}
 			known[k] = true
 			x, has := m[k]
 			if !has {

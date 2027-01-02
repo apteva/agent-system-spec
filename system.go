@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Version is the format version. A document names it in apiVersion.
@@ -21,6 +22,12 @@ const (
 	EventPattern = "^[a-z][a-z0-9_-]*([.][a-z0-9_-]+)*$"
 	// VendorPattern applies to extensions, such as com.example.
 	VendorPattern = "^[a-z][a-z0-9-]*([.][a-z0-9-]+)+$"
+	// PersonPattern applies to the address of a person, such as @owner.
+	PersonPattern = "^@[a-z][a-z0-9_-]{0,63}$"
+	// DurationPattern applies to a length of time, such as 90s or 2h.
+	DurationPattern = "^[1-9][0-9]{0,5}[smhd]$"
+	// ConversationPattern applies to a conversation, such as customer=42.
+	ConversationPattern = "^[a-z][a-z0-9_-]{0,63}=\\S(.{0,198}\\S)?$"
 	// SemverPattern applies to the version of a system.
 	SemverPattern = `^(0|[1-9]\d*)[.](0|[1-9]\d*)[.](0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$`
 )
@@ -28,6 +35,12 @@ const (
 // Owner is the person the system works for. Every agent may tell or ask the
 // owner. No agent can act as the owner.
 const Owner = "@owner"
+
+// Person is the address of somebody under people.
+func Person(name string) string { return "@" + name }
+
+// MostAgents is the largest count of one group.
+const MostAgents = 1000
 
 // Extensions hold settings of one runtime, grouped by its reverse domain name.
 // Others keep them and may ignore them, unless required_extensions names them.
@@ -50,6 +63,8 @@ type System struct {
 
 	Parameters map[string]Parameter `json:"parameters,omitempty" yaml:"parameters,omitempty"`
 	Agents     map[string]Agent     `json:"agents" yaml:"agents"`
+	// People are others than the owner that agents can write to, as @name.
+	People map[string]Role `json:"people,omitempty" yaml:"people,omitempty"`
 	// Entry is the agent that people talk to by default.
 	Entry        string                `json:"entry,omitempty" yaml:"entry,omitempty"`
 	Capabilities map[string]Capability `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
@@ -62,7 +77,17 @@ type System struct {
 
 	Extensions         Extensions `json:"extensions,omitempty" yaml:"extensions,omitempty"`
 	RequiredExtensions []string   `json:"required_extensions,omitempty" yaml:"required_extensions,omitempty"`
+
+	// Groups holds the entries that stand for several agents. Resolve moves them
+	// here, and Agents then lists every single agent. It is not in the document.
+	Groups map[string]Group `json:"-" yaml:"-"`
 }
+
+// Role is a person in a system. The local file says who it is.
+type Role struct {
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+}
+
 type Author struct {
 	Name string `json:"name" yaml:"name"`
 	URL  string `json:"url,omitempty" yaml:"url,omitempty"`
@@ -79,6 +104,9 @@ type Parameter struct {
 
 type Agent struct {
 	Name string `json:"name,omitempty" yaml:"name,omitempty"`
+	// Count makes the entry a group with this many agents at the start. They are
+	// called drone-1, drone-2 and so on. Without it, the entry is one agent.
+	Count *int `json:"count,omitempty" yaml:"count,omitempty"`
 	// Description tells other agents what this one is for.
 	Description  string `json:"description,omitempty" yaml:"description,omitempty"`
 	Instructions string `json:"instructions,omitempty" yaml:"instructions,omitempty"`
@@ -109,7 +137,8 @@ type Template struct {
 	Extensions   Extensions `json:"extensions,omitempty" yaml:"extensions,omitempty"`
 }
 
-// Communication lists who this agent may contact. Nobody by default.
+// Communication lists who this agent may contact: agents, groups, single agents
+// of a group and people. Nobody but the owner by default.
 type Communication struct {
 	Send     []string `json:"send,omitempty" yaml:"send,omitempty"`
 	Request  []string `json:"request,omitempty" yaml:"request,omitempty"`
@@ -144,6 +173,8 @@ type Permissions struct {
 	Allow   []string `json:"allow,omitempty" yaml:"allow,omitempty"`
 	Ask     []string `json:"ask,omitempty" yaml:"ask,omitempty"`
 	Deny    []string `json:"deny,omitempty" yaml:"deny,omitempty"`
+	// Approver decides the calls that ask. It is the owner by default.
+	Approver string `json:"approver,omitempty" yaml:"approver,omitempty" pattern:"person"`
 }
 
 // Skill points to an Agent Skills folder: a path next to the agent system file or an
@@ -163,10 +194,13 @@ type Budget struct {
 
 // Creation lets an agent add agents to the system.
 type Creation struct {
-	Templates []string `json:"templates,omitempty" yaml:"templates,omitempty"`
-	// AnyInstructions also allows agents that follow no template.
+	// Agents names groups. A new agent is one more of a group.
+	Agents []string `json:"agents,omitempty" yaml:"agents,omitempty"`
+	// AnyInstructions also allows agents with a new role. They never get more
+	// rights than the agent that adds them.
 	AnyInstructions bool `json:"any_instructions,omitempty" yaml:"any_instructions,omitempty"`
-	Max             int  `json:"max" yaml:"max"`
+	// Max is how many agents that this one added may exist at the same time.
+	Max int `json:"max" yaml:"max"`
 }
 type Limits struct {
 	Agents int `json:"agents,omitempty" yaml:"agents,omitempty"`
@@ -176,13 +210,21 @@ type Limits struct {
 
 // Trigger sends an agent a message at set times or when an event happens.
 type Trigger struct {
+	Due      string        `json:"due,omitempty" yaml:"due,omitempty"`
 	Agent    string        `json:"agent" yaml:"agent"`
 	Schedule *Schedule     `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 	Event    *EventTrigger `json:"event,omitempty" yaml:"event,omitempty"`
 	Message  string        `json:"message,omitempty" yaml:"message,omitempty"`
 	// Title makes each run a work item.
-	Title  string `json:"title,omitempty" yaml:"title,omitempty"`
-	Paused bool   `json:"paused,omitempty" yaml:"paused,omitempty"`
+	Title string `json:"title,omitempty" yaml:"title,omitempty"`
+	// Conversation names the field of the event that says what it belongs to,
+	// such as customer. The agent keeps a history of its own for each value.
+	Conversation string `json:"conversation,omitempty" yaml:"conversation,omitempty" pattern:"key"`
+	// Urgent messages go ahead of all that wait.
+	Urgent bool `json:"urgent,omitempty" yaml:"urgent,omitempty"`
+	// Expires is how long the message is of use, such as 2h.
+	Expires string `json:"expires,omitempty" yaml:"expires,omitempty" pattern:"duration"`
+	Paused  bool   `json:"paused,omitempty" yaml:"paused,omitempty"`
 }
 type EventTrigger struct {
 	Capability string         `json:"capability" yaml:"capability"`
@@ -193,6 +235,8 @@ type EventTrigger struct {
 var patterns = map[string]*regexp.Regexp{
 	"key": regexp.MustCompile(KeyPattern), "event": regexp.MustCompile(EventPattern), "vendor": regexp.MustCompile(VendorPattern),
 	"id": regexp.MustCompile(VendorPattern), "semver": regexp.MustCompile(SemverPattern),
+	"person": regexp.MustCompile(PersonPattern), "duration": regexp.MustCompile(DurationPattern),
+	"conversation": regexp.MustCompile(ConversationPattern),
 }
 
 // Parse reads a system in YAML or JSON and checks it completely.
@@ -204,9 +248,17 @@ func Parse(data []byte) (System, error) {
 	return sys, sys.check()
 }
 
+// entry finds an agent or a group.
+func (sys System) entry(key string) Agent {
+	if a, ok := sys.Agents[key]; ok {
+		return a
+	}
+	return sys.Groups[key].Agent
+}
+
 // Agent returns one agent with the behavior of its template filled in.
 func (sys System) Agent(key string) Agent {
-	a := sys.Agents[key]
+	a := sys.entry(key)
 	if a.Name == "" {
 		a.Name = key
 	}
@@ -241,32 +293,63 @@ func (sys System) Agent(key string) Agent {
 }
 
 // MayContact reports whether an agent may start a send, request or delegate.
-// An answer to a message never needs permission.
+// An answer to a message never needs permission. Whoever may contact a group
+// may contact each of its agents.
 func (sys System) MayContact(from, action, to string) bool {
 	a, ok := sys.Agents[from]
 	if !ok || from == to {
 		return false
 	}
-	if to == Owner {
-		return action == "send" || action == "request"
-	}
-	if _, ok := sys.Agents[to]; !ok || a.Communication == nil {
+	if strings.HasPrefix(to, "@") && action == "delegate" {
 		return false
 	}
+	if to == Owner {
+		return true
+	}
+	if a.Communication == nil || !sys.known(to) {
+		return false
+	}
+	var list []string
 	switch action {
 	case "send":
-		return slices.Contains(a.Communication.Send, to)
+		list = a.Communication.Send
 	case "request":
-		return slices.Contains(a.Communication.Request, to)
+		list = a.Communication.Request
 	case "delegate":
-		return slices.Contains(a.Communication.Delegate, to)
+		list = a.Communication.Delegate
 	}
-	return false
+	return slices.Contains(list, to) || slices.ContainsFunc(list, func(k string) bool { return slices.Contains(sys.Groups[k].Members, to) })
+}
+
+// known reports whether an address exists.
+func (sys System) known(address string) bool {
+	if name, ok := strings.CutPrefix(address, "@"); ok {
+		_, ok = sys.People[name]
+		return ok || address == Owner
+	}
+	if _, ok := sys.Groups[address]; ok {
+		return true
+	}
+	if _, ok := sys.Agents[address]; ok {
+		return true
+	}
+	// Before Resolve, an agent of a group exists only as part of its entry.
+	group, n := member(address)
+	c := sys.Agents[group].Count
+	return c != nil && n >= 1 && n <= *c // More can come from the local file.
+}
+
+// Approver is the person who decides a call of a capability that asks.
+func (sys System) Approver(agent, capability string) string {
+	if x := sys.entry(agent).Permissions[capability].Approver; x != "" {
+		return x
+	}
+	return Owner
 }
 
 // Effect decides one tool call: allow, ask or deny.
 func (sys System) Effect(agent, capability, tool string) string {
-	a := sys.Agents[agent]
+	a := sys.entry(agent)
 	c := sys.Capabilities[capability]
 	if !slices.Contains(a.Capabilities, capability) {
 		return "deny"
@@ -293,20 +376,23 @@ func (sys System) check() error {
 	if len(sys.Agents) == 0 {
 		return errors.New("a system needs at least one agent")
 	}
-	if sys.Limits != nil && sys.Limits.Agents > 0 && len(sys.Agents) > sys.Limits.Agents {
-		return errors.New("limits.agents: the system already has more agents")
+	if n := sys.size(); sys.Limits != nil && sys.Limits.Agents > 0 && n > sys.Limits.Agents {
+		return fmt.Errorf("limits.agents: the system already has %d agents", n)
 	}
 	agents := func(path string, keys ...string) error {
 		for _, k := range keys {
-			if _, ok := sys.Agents[k]; !ok {
+			if !sys.known(k) || strings.HasPrefix(k, "@") {
 				return fmt.Errorf("%s: unknown agent %q", path, k)
 			}
 		}
 		return nil
 	}
+	if _, ok := sys.People[strings.TrimPrefix(Owner, "@")]; ok {
+		return errors.New("people: the owner is always there and needs no entry")
+	}
 	if sys.Entry != "" {
-		if err := agents("entry", sys.Entry); err != nil {
-			return err
+		if a, ok := sys.Agents[sys.Entry]; !ok || a.Count != nil {
+			return fmt.Errorf("entry: %q is not one single agent", sys.Entry)
 		}
 	}
 	for k, p := range sys.Parameters {
@@ -355,6 +441,9 @@ func (sys System) check() error {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
+		if group, n := member(k); n > 0 && sys.Agents[group].Count != nil {
+			return fmt.Errorf("agents.%s: this name belongs to the group %s", k, group)
+		}
 		if err := sys.checkAgent(sys.Agents[k], agents, skills); err != nil {
 			return fmt.Errorf("agents.%s: %w", k, err)
 		}
@@ -368,6 +457,9 @@ func (sys System) check() error {
 }
 
 func (sys System) checkAgent(a Agent, agents func(string, ...string) error, skills func(string, []string) error) error {
+	if a.Count != nil && *a.Count > MostAgents {
+		return fmt.Errorf("count: up to %d agents", MostAgents)
+	}
 	if a.Template != "" {
 		if _, ok := sys.Templates[a.Template]; !ok {
 			return fmt.Errorf("unknown template %q", a.Template)
@@ -395,19 +487,27 @@ func (sys System) checkAgent(a Agent, agents func(string, ...string) error, skil
 			}
 			seen[name] = true
 		}
+		if p.Approver != "" && !sys.known(p.Approver) {
+			return fmt.Errorf("permissions.%s: unknown person %q", k, p.Approver)
+		}
 	}
 	if c := a.Communication; c != nil {
-		if err := agents("communication", slices.Concat(c.Send, c.Request, c.Delegate)...); err != nil {
-			return err
+		for _, k := range slices.Concat(c.Send, c.Request, c.Delegate) {
+			if !sys.known(k) || k == Owner {
+				return fmt.Errorf("communication: unknown address %q", k)
+			}
+		}
+		if i := slices.IndexFunc(c.Delegate, func(k string) bool { return strings.HasPrefix(k, "@") }); i >= 0 {
+			return fmt.Errorf("communication: %s is a person. Ask people instead of delegating to them", c.Delegate[i])
 		}
 	}
 	if c := a.Creation; c != nil {
-		if c.Max < 1 || len(c.Templates) == 0 && !c.AnyInstructions {
-			return errors.New("creation: needs max and templates or any_instructions")
+		if c.Max < 1 || len(c.Agents) == 0 && !c.AnyInstructions {
+			return errors.New("creation: needs max and agents or any_instructions")
 		}
-		for _, k := range c.Templates {
-			if _, ok := sys.Templates[k]; !ok {
-				return fmt.Errorf("creation: unknown template %q", k)
+		for _, k := range c.Agents {
+			if sys.Agents[k].Count == nil {
+				return fmt.Errorf("creation: %q is no agent with a count", k)
 			}
 		}
 	}
@@ -415,6 +515,16 @@ func (sys System) checkAgent(a Agent, agents func(string, ...string) error, skil
 }
 
 func (sys System) checkTrigger(x Trigger) error {
+	if x.Due != "" {
+		if x.Schedule == nil || x.Schedule.Once == "" || strings.TrimSpace(x.Title) == "" {
+			return errors.New("a deadline requires a titled one-time trigger")
+		}
+		start, _ := time.Parse(time.RFC3339, x.Schedule.Once)
+		due, err := time.Parse(time.RFC3339, x.Due)
+		if err != nil || due.Unix() <= start.Unix() {
+			return errors.New("deadline must follow the scheduled start")
+		}
+	}
 	if (x.Schedule == nil) == (x.Event == nil) {
 		return errors.New("set either schedule or event")
 	}
@@ -424,6 +534,9 @@ func (sys System) checkTrigger(x Trigger) error {
 	if x.Schedule != nil {
 		if x.Message == "" {
 			return errors.New("a schedule needs a message")
+		}
+		if x.Conversation != "" {
+			return errors.New("only an event has a conversation")
 		}
 		return errors.Join(x.Schedule.Validate(), sys.placeholders(x.Message, x.Title))
 	}
@@ -437,6 +550,9 @@ func (sys System) checkTrigger(x Trigger) error {
 	for _, name := range x.Event.Names {
 		if _, ok := c.Events[name]; !ok {
 			return fmt.Errorf("capability %s lists no event %q", x.Event.Capability, name)
+		}
+		if err := c.Events[name].names(x.Conversation); err != nil {
+			return fmt.Errorf("conversation: the event %s %w", name, err)
 		}
 	}
 	return sys.placeholders(x.Message, x.Title)

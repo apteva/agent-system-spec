@@ -1,0 +1,43 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Conversations
+entry: support
+agents:
+  support:
+    instructions: You answer customers.
+    capabilities: [inbox, shop]
+    permissions: {shop: {ask: [refund]}}
+    communication: {request: [expert, store], delegate: [expert]}
+  expert:
+    instructions: You know the machines.
+    communication: {request: [store]}
+  store:
+    instructions: You know what is on the shelves.
+    capabilities: [shelves]
+capabilities:
+  inbox:
+    tools: {answer_customer: {description: Write to a customer}}
+    events:
+      message.received: {payload: {type: object, properties: {customer: {type: string}, text: {type: string}}}}
+  shop:
+    tools: {refund: {description: Pay money back}}
+    events:
+      order.changed: {payload: {type: object, properties: {customer: {type: integer}, order: {type: integer}, state: {type: string}}}}
+  shelves:
+    tools: {look: {description: Look for a thing on the shelves}}
+triggers:
+  mail:
+    agent: support
+    event: {capability: inbox, names: [message.received]}
+    conversation: customer
+    message: A customer wrote.
+  order:
+    agent: support
+    event: {capability: shop, names: [order.changed], match: {state: lost}}
+    conversation: customer
+    message: The order of a customer was lost.
+  number:
+    agent: support
+    event: {capability: shop, names: [order.changed], match: {state: late}}
+    conversation: order
+    message: An order is late.

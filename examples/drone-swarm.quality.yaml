@@ -1,0 +1,41 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  lost-drone:
+    description: Two drones search. One turns back in the middle of its flight, and another takes over the sector.
+    within: 180s
+    steps:
+      - send: {to: lead, message: Search the forest.}
+      - await: {called: {capability: flight, tool: fly_route, agent: drone-1}}
+      - event: {capability: flight, name: battery.low, agent: drone-1}
+    tools: {flight: {fly_route: [{when: {sector: north}, takes: 6s, returns: {note: half of north is done}, times: 1}, {returns: {ok: true}}]}}
+    script:
+      - agent: lead
+        when: Search the forest
+        do:
+          - delegate: {to: drone-1, title: Sector north, message: Search sector north.}
+          - delegate: {to: drone, title: Sector south, message: Search sector south.}
+      - {agent: drone-1, when: Search sector north, do: [{call: {capability: flight, tool: fly_route, input: {sector: north}}}]}
+      - agent: drone-1
+        when: Return home
+        first: true
+        do:
+          - call: {capability: flight, tool: return_home}
+          - send: {to: drone, message: I go home over the lake.}
+          - reply: {to: Search sector north, message: Half of north is open., failed: true}
+      - {agent: drone, when: Search sector south, do: [{call: {capability: flight, tool: fly_route, input: {sector: south}}}, {reply: {message: South is done., data: {covered: 1, found: []}}}]}
+      - {agent: lead, when: Half of north is open, do: [{delegate: {to: drone-3, title: Rest of north, message: Finish sector north.}}]}
+      - agent: drone-3
+        when: Finish sector north
+        do:
+          - call: {capability: flight, tool: fly_route, input: {sector: north}}
+          - reply: {message: Found a red jacket., data: {covered: 1, found: [{lat: 48.1, lon: 7.2, what: red jacket}]}}
+      - {agent: lead, when: Found a red jacket, do: [{send: {to: "@owner", message: A red jacket is at 48.1 7.2.}}]}
+    expect:
+      - called: {capability: flight, tool: return_home, agent: drone-1, times: 1}
+      - work: {agent: drone-1, title: Sector north, status: failed}
+      - work: {agent: drone, title: Sector south, status: done, times: 1}
+      - work: {agent: drone-3, title: Rest of north, status: done, data: {covered: 1}}
+      - received: {agent: drone-2, contains: I go home over the lake}
+      - received: {agent: drone-4, contains: I go home over the lake}
+      - answered: {agent: lead, contains: red jacket is at}

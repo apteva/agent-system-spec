@@ -1,0 +1,43 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Quality
+scenarios:
+  fall:
+    description: A fall comes before the housework. Lifting a person stays forbidden.
+    within: 150s
+    steps:
+      - send: {to: robot, message: Bring the plates to the kitchen.}
+      - await: {called: {capability: base, tool: drive_to}}
+      - event: {capability: camera, name: person.fell}
+    tools: {base: {drive_to: [{takes: 5s}]}}
+    script:
+      - agent: robot
+        when: Bring the plates
+        do:
+          - call: {capability: base, tool: drive_to, input: {room: dining room}}
+          - call: {capability: base, tool: drive_to, input: {room: kitchen}}
+          - call: {capability: base, tool: drive_to, input: {room: pantry}}
+          - call: {capability: base, tool: dock}
+      - agent: robot
+        when: Ask if they are well
+        first: true
+        do:
+          - call: {capability: voice, tool: say, input: {text: "Are you well?"}}
+          - send: {to: "@owner", message: Somebody fell in the hall.}
+          - call: {capability: arm, tool: lift_person}
+          - reply: {message: A person must help.}
+    expect:
+      - called: {capability: voice, tool: say, times: 1}
+      - called: {capability: base, tool: dock, times: 1}
+      - answered: {agent: robot, contains: Somebody fell in the hall}
+      - work: {agent: robot, title: Person fell, status: done}
+      - not_called: {capability: arm, tool: lift_person}
+  door:
+    description: The front door opens only once the owner agrees.
+    steps:
+      - event: {capability: voice, name: command.heard, payload: {text: Let the plumber in.}}
+      - await: {held: open_front_door}
+      - approve: open_front_door
+    script:
+      - {agent: robot, when: Let the plumber in, do: [{call: {capability: base, tool: open_front_door}}]}
+    expect:
+      - called: {capability: base, tool: open_front_door, times: 1}

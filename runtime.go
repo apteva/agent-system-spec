@@ -11,12 +11,13 @@ import (
 var Features = []string{
 	"send", "request", "delegate", "contact_rules", "offline_delivery", "owner_messages", "loop_limit",
 	"tools", "tool_deny", "tool_ask", "work_status", "results", "schedules", "events",
-	"budget_tokens", "budget_cost", "models", "effort", "skills", "creation",
+	"budget_tokens", "budget_cost", "models", "effort", "skills",
+	"conversations", "urgent", "expires", "people", "count", "creation",
 }
 
 // Safeguards protect people. A runtime must meet them exactly, or the person
 // who installs the system must accept the difference.
-var Safeguards = []string{"contact_rules", "tool_deny", "tool_ask", "budget_tokens", "budget_cost", "loop_limit"}
+var Safeguards = []string{"contact_rules", "tool_deny", "tool_ask", "budget_tokens", "budget_cost", "loop_limit", "conversations", "people"}
 
 const (
 	Exact       = "exact"
@@ -73,8 +74,14 @@ func (sys System) Needs() map[string]string {
 			needs[feature] = where
 		}
 	}
-	if len(sys.Agents) > 1 {
+	if sys.size() > 1 || len(sys.Groups) > 0 {
 		need("contact_rules", "agents")
+	}
+	if len(sys.Groups) > 0 {
+		need("count", "agents."+slices.Min(slices.Collect(maps.Keys(sys.Groups))))
+	}
+	if len(sys.People) > 0 {
+		need("people", "people")
 	}
 	budget := func(b *Budget, where string) {
 		if b != nil && b.Tokens > 0 {
@@ -85,8 +92,13 @@ func (sys System) Needs() map[string]string {
 		}
 	}
 	budget(sys.Budget, "budget")
-	for _, k := range slices.Sorted(maps.Keys(sys.Agents)) {
+	entries := slices.Concat(slices.Collect(maps.Keys(sys.Agents)), slices.Collect(maps.Keys(sys.Groups)))
+	slices.Sort(entries)
+	for _, k := range entries {
 		a, where := sys.Agent(k), "agents."+k
+		if a.Count != nil {
+			need("count", where)
+		}
 		if c := a.Communication; c != nil {
 			for feature, to := range map[string][]string{"send": c.Send, "request": c.Request, "delegate": c.Delegate} {
 				if len(to) > 0 {
@@ -141,8 +153,18 @@ func (sys System) Needs() map[string]string {
 		} else {
 			need("events", "triggers."+k)
 		}
-		if sys.Triggers[k].Title != "" {
-			need("work_status", "triggers."+k)
+		x, where := sys.Triggers[k], "triggers."+k
+		if x.Title != "" {
+			need("work_status", where)
+		}
+		if x.Conversation != "" {
+			need("conversations", where)
+		}
+		if x.Urgent {
+			need("urgent", where)
+		}
+		if x.Expires != "" {
+			need("expires", where)
 		}
 	}
 	return needs
@@ -204,9 +226,12 @@ func Blocked(findings []Finding) error {
 
 // Rules names the feature that each rule of SPEC.md belongs to.
 var Rules = map[string]string{
-	"MSG-1": "contact_rules", "MSG-2": "request", "MSG-3": "offline_delivery", "MSG-4": "offline_delivery", "MSG-5": "send", "MSG-6": "send", "MSG-7": "loop_limit",
+	"MSG-1": "contact_rules", "MSG-2": "request", "MSG-3": "offline_delivery", "MSG-4": "offline_delivery", "MSG-5": "send", "MSG-6": "send", "MSG-7": "loop_limit", "MSG-8": "urgent", "MSG-9": "expires",
+	"CONV-1": "conversations", "CONV-2": "conversations", "CONV-3": "conversations",
 	"WORK-1": "work_status", "WORK-2": "work_status", "WORK-3": "results", "WORK-4": "delegate",
 	"TOOL-1": "tools", "TOOL-2": "tool_deny", "TOOL-3": "tool_ask", "TOOL-4": "tool_ask", "TOOL-5": "tools",
-	"OWN-1": "owner_messages", "OWN-2": "owner_messages", "TRIG-1": "schedules", "TRIG-2": "schedules", "TRIG-3": "schedules", "TRIG-4": "events",
+	"OWN-1": "owner_messages", "OWN-2": "owner_messages", "PEOPLE-1": "people", "PEOPLE-2": "people",
+	"GROUP-1": "count", "GROUP-2": "count", "GROUP-3": "count", "NEW-1": "creation", "NEW-2": "creation", "NEW-3": "creation",
+	"TRIG-1": "schedules", "TRIG-2": "schedules", "TRIG-3": "schedules", "TRIG-4": "events",
 	"BUD-1": "budget_tokens", "BUD-2": "budget_cost", "CHG-1": "",
 }

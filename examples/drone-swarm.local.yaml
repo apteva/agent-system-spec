@@ -1,0 +1,9 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: Local
+models:
+  default: {provider: openai-compatible, model: example-model, url: "https://example.com/v1", key_env: MODEL_KEY}
+capabilities:
+  map: {mcp: {url: "http://map.local/mcp"}}
+  flight: {mcp: {url: "http://drone-{{member}}.local/mcp"}}
+# This swarm has two more drones than the file.
+counts: {drone: 6}

@@ -1,0 +1,11 @@
+apiVersion: agent-system-spec/v1alpha1
+kind: System
+name: Loops
+entry: lead
+agents:
+  lead:
+    instructions: You play with the desk.
+    communication: {send: [desk]}
+  desk:
+    instructions: You play with the lead.
+    communication: {send: [lead]}
